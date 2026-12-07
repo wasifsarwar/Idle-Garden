@@ -87,7 +87,9 @@ func _load_save(stamp:int) -> void:
 		if not FileAccess.file_exists(path):
 			continue
 		found=true
-		var data: Variant=JSON.parse_string(FileAccess.get_file_as_string(path))
+		var parser:=JSON.new()
+		if parser.parse(FileAccess.get_file_as_string(path))!=OK: continue
+		var data: Variant=parser.data
 		if data is Dictionary and Garden._whole(data.get("revision"),1,Garden.MAX_MONEY) and data.get("garden") is String:
 			if int(data.revision)>revision and garden.decode(data.garden):
 				revision=int(data.revision)
@@ -332,6 +334,7 @@ func interact(cell:Vector2i) -> void:
 
 func _unhandled_input(event:InputEvent) -> void:
 	if hud.modal.visible: return
+	if event is InputEventMouse and event.device==InputEvent.DEVICE_ID_EMULATION: return
 	var location:=Vector2.ZERO
 	var id:=-2
 	var is_down:=false

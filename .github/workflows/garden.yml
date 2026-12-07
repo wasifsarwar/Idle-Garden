@@ -14,7 +14,10 @@ jobs:
     env:
       GODOT_VERSION: 4.7.2
     steps:
-      - uses: actions/checkout@v4
+      - name: Download the source for this commit
+        run: |
+          curl --fail --location --retry 3 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" -o "$RUNNER_TEMP/garden-src.tgz"
+          tar -xzf "$RUNNER_TEMP/garden-src.tgz" --strip-components=1
       - name: Install Godot and web templates
         shell: bash
         run: |
@@ -36,6 +39,13 @@ jobs:
           mkdir -p web
           godot --headless --path game --export-release Web ../web/index.html
           test -s web/index.wasm && test -s web/index.pck
+      - name: Play the opening and reopen the saved garden in Chrome
+        run: |
+          npm install --prefix "$RUNNER_TEMP/garden-qa" --no-audit --no-fund playwright@1.57.0
+          python3 -m http.server 8000 --bind 127.0.0.1 --directory web > "$RUNNER_TEMP/garden-http.log" 2>&1 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          NODE_PATH="$RUNNER_TEMP/garden-qa/node_modules" node tools/browser-test.cjs
       - uses: actions/upload-pages-artifact@v3
         with:
           path: web
