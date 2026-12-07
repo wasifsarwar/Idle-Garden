@@ -49,6 +49,39 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: web
+  package_first_playtest:
+    if: github.event_name == 'push' && github.event.repository.has_pages == false
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: github-pages
+          path: artifact
+      - name: Preserve the tested static files for the first public playtest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=playtest-v1-web
+          origin="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          if test -n "$(git ls-remote --tags "$origin" "refs/tags/$tag")"; then exit 0; fi
+          mkdir website
+          tar -xf artifact/artifact.tar -C website
+          cd website
+          test -s index.wasm && test -s index.html && test -s index.pck
+          touch .nojekyll
+          format=sha1
+          if test "${#GITHUB_SHA}" -eq 64; then format=sha256; fi
+          git init --object-format="$format" -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .
+          git commit -qm "Package tested garden from $GITHUB_SHA"
+          gh auth setup-git
+          git push "$origin" "HEAD:refs/tags/$tag"
   deploy:
     needs: build
     runs-on: ubuntu-latest
