@@ -1,9 +1,11 @@
 extends RefCounted
 
-const VERSION := 6
+const VERSION := 7
 const MAX_LENGTH := 24000
 const LAST_SAVE_TIME := 32503680000
 const LAST_BLOOM_TIME := 32503680100
+# The first save format that may contain each newer surface, flower family or furnishing.
+const FIRST_VERSION := {"cottage": 4, "tulip": 5, "sunflower": 5, "bridge": 7, "fountain": 7, "coffee": 7, "lamp": 7}
 
 # Create one decoder per load. It collects and cross-checks all rows before
 # replacing anything on the live island, including when switching accounts.
@@ -133,7 +135,7 @@ func _read_rows(rows: Variant, columns: int, add_row: Callable) -> bool:
 
 func _add_ground(cell: Vector2i, row: Array) -> bool:
 	var surface: Variant = row[2]
-	if ground.has(cell) or surface not in rules.TERRESTRIAL or (version < 4 and surface == "cottage"):
+	if ground.has(cell) or surface not in rules.SURFACES or version < FIRST_VERSION.get(surface, 1):
 		return false
 	if surface == "home":
 		if home != rules.NO_CELL:
@@ -148,7 +150,7 @@ func _add_pot(cell: Vector2i, row: Array) -> bool:
 		return false
 	if version >= 2:
 		var family: Variant = row[3]
-		if family not in rules.SPECIES or (version < 5 and family not in ["daisy", "pansy"]):
+		if family not in rules.SPECIES or version < FIRST_VERSION.get(family, 1):
 			return false
 		if family != "daisy":
 			species[cell] = family
@@ -173,7 +175,7 @@ func _add_upgrade(cell: Vector2i, row: Array) -> bool:
 func _add_finish(cell: Vector2i, row: Array) -> bool:
 	if not ground.has(cell) or finishes.has(cell) or row[2] not in rules.FINISH_GROUND:
 		return false
-	var surface := "path" if ground[cell] == "path" else "grass"
+	var surface: String = "grass" if ground[cell] in ["home", "cottage"] else ground[cell]
 	if rules.FINISH_GROUND[row[2]] != surface:
 		return false
 	finishes[cell] = row[2]
@@ -181,7 +183,7 @@ func _add_finish(cell: Vector2i, row: Array) -> bool:
 
 
 func _add_decor(cell: Vector2i, row: Array) -> bool:
-	if row[2] not in rules.Furnishings.NAMES or not whole(row[3], 0, 3):
+	if row[2] not in rules.Furnishings.NAMES or version < FIRST_VERSION.get(row[2], 1) or not whole(row[3], 0, 3):
 		return false
 	if ground.get(cell) != "grass" or pots.has(cell) or trees.has(cell) or decor.has(cell):
 		return false

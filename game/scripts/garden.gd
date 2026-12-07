@@ -8,7 +8,8 @@ const HOME := Vector2i(-1,-1)
 const START_POT := Vector2i(2,2)
 const NO_CELL := Vector2i(99,99)
 const STEPS := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
-const TERRESTRIAL := ["grass","path","home","cottage"]
+const SURFACES := ["grass","path","bridge","home","cottage"]
+const WALKWAYS := ["path","bridge"]
 const BOUND := 6
 const BLOOM_SECONDS := 7
 const HARVEST_CENTS := 200
@@ -24,6 +25,8 @@ const MAX_POT_LEVEL := 5
 const UNLOCK_PANSY := 1
 const UNLOCK_PINE := 2
 const UNLOCK_COTTAGE := 4
+const BRIDGE_LEVEL := 3
+const PINE_RATE := 2
 const LEVEL_XP := [0,4,12,26,48,72,100]
 # A variety uses its family's pot price, payout and verified harvest counter.
 const SEEDS := {
@@ -122,6 +125,7 @@ func unlocked(tool:String) -> bool:
 		"cottage": return (catalog & UNLOCK_COTTAGE)!=0
 		"tulip": return xp>=int(LEVEL_XP[2])
 		"sunflower": return xp>=int(LEVEL_XP[4])
+		"bridge": return xp>=int(LEVEL_XP[BRIDGE_LEVEL-1])
 	return true
 
 func pansy_unlocked() -> bool:
@@ -140,13 +144,40 @@ func species_name(cell:Vector2i) -> String:
 func pot_level(cell:Vector2i) -> int:
 	return int(upgrades.get(cell,1))
 
-func bloom_time(cell:Vector2i) -> int:
+# Working decorations act on their four neighbors, and several of one kind never stack.
+func beside_decor(cell:Vector2i,kind:String) -> bool:
+	for offset:Vector2i in STEPS:
+		var neighbor:=cell+offset
+		if decor.has(neighbor) and decor[neighbor][0]==kind: return true
+	return false
+
+func lamp_lit(cell:Vector2i) -> bool:
+	return beside_decor(cell,"lamp")
+
+func fountain_fed(cell:Vector2i) -> bool:
+	return beside_decor(cell,"fountain")
+
+func _bloom_seconds(cell:Vector2i,speedup:int) -> int:
 	var family_seconds:=int(SPECIES[species_id(cell)].time)
 	var seed_seconds:=int(SEEDS[seeds[cell]].seconds) if seeds.has(cell) else family_seconds
-	return maxi(family_seconds-MAX_POT_LEVEL+1,seed_seconds-pot_level(cell)+1)
+	return maxi(family_seconds-MAX_POT_LEVEL+1,seed_seconds-pot_level(cell)+1-speedup)
+
+func bloom_time(cell:Vector2i) -> int:
+	return _bloom_seconds(cell,int(fountain_fed(cell)))
+
+# Seconds a neighboring fountain saves, or none once the flower already blooms at its family's fastest time.
+func fountain_boost(cell:Vector2i) -> int:
+	return _bloom_seconds(cell,0)-bloom_time(cell)
+
+# A lit pot harvests as if it were one level higher. Its idle income is unchanged.
+func harvest_weight(cell:Vector2i) -> int:
+	return pot_level(cell)+int(lamp_lit(cell))
+
+func harvest_value(cell:Vector2i,level:int) -> int:
+	return int(SPECIES[species_id(cell)].amount)*(level+int(lamp_lit(cell)))
 
 func flower_value(cell:Vector2i) -> int:
-	return int(SPECIES[species_id(cell)].amount)*pot_level(cell)
+	return harvest_value(cell,pot_level(cell))
 
 func pot_rate(cell:Vector2i) -> int:
 	return int(SPECIES[species_id(cell)].rate)*pot_level(cell)
@@ -183,7 +214,7 @@ func upgrade_pot(cell:Vector2i,now:int) -> bool:
 
 func income_rate() -> int:
 	if harvested==0: return 0
-	var rate:=pines.size()*2
+	var rate:=pines.size()*PINE_RATE
 	for cell:Vector2i in pots:
 		rate+=pot_rate(cell)
 	return rate
@@ -205,9 +236,12 @@ func harvest(cell:Vector2i,now:int) -> bool:
 	harvested=mini(MAX_MONEY,harvested+1)
 	xp=mini(MAX_MONEY,xp+1)
 	var species:=species_id(cell)
-	picks[species]=mini(MAX_COUNTER,int(picks[species])+pot_level(cell))
+	picks[species]=mini(MAX_COUNTER,int(picks[species])+harvest_weight(cell))
 	_credit("harvest",flower_value(cell))
 	return true
+
+func walkway(cell:Vector2i) -> bool:
+	return ground.get(cell) in WALKWAYS
 
 func walk_route(home:Vector2i=NO_CELL) -> Array[Vector2i]:
 	if home==NO_CELL: home=home_cell
@@ -215,7 +249,7 @@ func walk_route(home:Vector2i=NO_CELL) -> Array[Vector2i]:
 	var visited:={}
 	for offset:Vector2i in STEPS:
 		var door:=home+offset
-		if ground.get(door)=="path" and not visited.has(door): _visit(door,visited,route)
+		if walkway(door) and not visited.has(door): _visit(door,visited,route)
 	return route
 
 func _visit(cell:Vector2i,visited:Dictionary,route:Array[Vector2i]) -> void:
@@ -223,37 +257,37 @@ func _visit(cell:Vector2i,visited:Dictionary,route:Array[Vector2i]) -> void:
 	route.append(cell)
 	for offset:Vector2i in STEPS:
 		var next:=cell+offset
-		if ground.get(next)=="path" and not visited.has(next):
+		if walkway(next) and not visited.has(next):
 			_visit(next,visited,route)
 			route.append(cell)
 
-# BFS checks each sidewalk by walking distance. The route includes the starting
-# cell so a moving worker can resume from its current sidewalk or leave its house.
+# BFS checks each walkway by walking distance. The route includes the starting
+# cell so a moving worker can resume from its current walkway or leave its house.
 func closest_harvest(from:Vector2i,now:int,reserved:Dictionary={}) -> Dictionary:
-	var start_kind:Variant=ground.get(from)
-	if start_kind not in ["path","home","cottage"]: return {}
+	if not walkway(from) and ground.get(from) not in ["home","cottage"]: return {}
 	var queue:Array[Vector2i]=[from]
 	var previous:={from:from}
 	var head:=0
 	while head<queue.size():
 		var cell:=queue[head]
 		head+=1
+		var walkable:=walkway(cell)
 		for offset:Vector2i in STEPS:
 			var next:=cell+offset
-			if ground[cell]=="path" and pots.has(next) and now>=int(pots[next]) and not reserved.has(next):
+			if walkable and pots.has(next) and now>=int(pots[next]) and not reserved.has(next):
 				var path:Array[Vector2i]=[cell]
 				while path.back()!=from: path.append(previous[path.back()])
 				path.reverse()
 				return {"pot":next,"path":path}
-			if ground.get(next)=="path" and not previous.has(next):
+			if walkway(next) and not previous.has(next):
 				previous[next]=cell
 				queue.append(next)
 	return {}
 
 func can_place(tool:String,cell:Vector2i) -> bool:
 	if absi(cell.x)>BOUND or absi(cell.y)>BOUND: return false
-	if tool=="land":
-		if ground.has(cell): return false
+	if tool in ["land","bridge"]:
+		if ground.has(cell) or not unlocked(tool): return false
 		for offset:Vector2i in STEPS:
 			if ground.has(cell+offset): return true
 		return false
@@ -323,6 +357,7 @@ func buy(tool:String,cell:Vector2i,now:int) -> bool:
 		"path":
 			ground[cell]="path"
 			finishes.erase(cell)
+		"bridge": ground[cell]="bridge"
 		"cottage": ground[cell]="cottage"
 		"pine":
 			pines[cell]=true
@@ -356,6 +391,7 @@ func refund(cell:Vector2i) -> int:
 			"home": return -1
 			"cottage": tool="cottage"
 			"path": tool="path"
+			"bridge": tool="bridge"
 			"grass": tool="land"
 			_: return -1
 	return int(PRICES[tool])/2
@@ -372,7 +408,7 @@ func remove_item(cell:Vector2i,sell:bool,now:int) -> bool:
 		upgrades.erase(cell)
 	elif pines.has(cell):
 		pines.erase(cell)
-	elif ground[cell]=="grass":
+	elif ground[cell] in ["grass","bridge"]:
 		ground.erase(cell)
 		finishes.erase(cell)
 	else:
