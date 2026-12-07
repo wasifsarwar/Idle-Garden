@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#b8dcd3"><title>Sprout Isle</title>
+<style>
+*{box-sizing:border-box}html,body,canvas{width:100%;height:100%;margin:0;display:block}body{background:#badbd2;color:#294737}canvas{outline:0;touch-action:none}#splash{position:fixed;inset:0;display:grid;place-content:center;text-align:center;background:#badbd2;padding:2rem}h1{font:normal clamp(40px,8vw,70px) Georgia,serif;margin:0 0 14px}p{font:16px system-ui;margin:0}
+</style></head><body>
+<canvas id="canvas" tabindex="0" aria-label="Sprout Isle garden"></canvas>
+<div id="splash" role="status"><h1>Sprout Isle</h1><p id="message">Opening your garden…</p></div>
+<script src="index.js"></script>
+<script>
+const canvas = document.querySelector("canvas");
+const splash = document.querySelector("#splash");
+const message = document.querySelector("#message");
+const config = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":true,"fileSizes":{"index.pck":33820,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+async function play() {
+  const engine = new Engine(config);
+  await engine.startGame({canvas, onProgress(loaded, total) {
+    if (total > 0) message.textContent = "Opening your garden… " + Math.floor(loaded * 100 / total) + "%";
+  }});
+  splash.style.display = "none";
+  canvas.focus();
+}
+async function openGarden() {
+  if (navigator.locks) {
+    await navigator.locks.request("sprout-isle-active-v1", {ifAvailable:true}, async lock => {
+      if (!lock) {
+        message.textContent = "Your garden is open in another tab. Close that tab, then reload here.";
+        return;
+      }
+      await play();
+      await new Promise(() => {}); // The browser releases this lock when the document closes.
+    });
+  } else {
+    await play();
+  }
+}
+openGarden().catch(error => { message.textContent = "The garden could not open. " + error.message; });
+</script></body></html>
+
