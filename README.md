@@ -84,6 +84,6 @@ Every push to `main` builds the Pages export once. Native tests run alongside th
 | Accounts | Sign-in and private saves, email links and offline conflicts, and migration of an existing account. Each job has its own Firebase emulators. |
 | Performance | Chrome startup, Chrome frame timings, and WebKit frame timings. Baseline and candidate samples run sequentially within each benchmark on the same runner. |
 
-The publish job requires every check, including Firestore wallet rules, to pass. It publishes the same artifact the browsers tested. When hosted account verification is requested, it waits for the live HTML to match that artifact before opening the game.
+The publish job requires every check, including Firestore wallet rules, to pass. It publishes the same artifact the browsers tested. Pushes never cancel each other, so every commit on `main` gets a full result; publishes run one at a time, and a run whose commit is no longer the tip of `main` leaves Pages to the newer run. When hosted account verification is requested, it waits for the live HTML to match that artifact before opening the game.
 
 To reproduce one browser job against a local export and server, pass its scenario name. For example, `node tools/browser-test.cjs http://127.0.0.1:8000/ flowerbeds` runs the planting checks. The equivalent account command inside the Auth and Firestore emulators is `node tools/accounts-test.cjs "http://127.0.0.1:8000/?emulator=1" email`. Omitting the scenario runs the full suite. Use `python3 tools/check-game.py --jobs 1` for serial native debugging.
