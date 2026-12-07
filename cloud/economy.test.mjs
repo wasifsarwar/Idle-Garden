@@ -74,3 +74,12 @@ test("multiple devices cannot replay rewards, and a layout conflict retains earn
   latest.flows.harvest+=200;latest.picks.daisy++;
   assert.equal(JSON.parse(rebaseAfterCheckpoint(JSON.stringify(pending),JSON.stringify(corrected),JSON.stringify(latest))).cash,10200);
 });
+
+test("unverified gross turnover cannot expand physical production",()=>{
+  const d=fresh(), prior=save(null,d);
+  d.time+=110;d.active_seconds+=110;
+  d.flows.buy=100000000;d.flows.idle=100000000;
+  assert.throws(()=>save(prior,d),{code:"garden/cash-mismatch"});
+  d.flows.idle=0;d.flows.harvest=100000000;d.picks.daisy=d.flows.harvest/200;
+  assert.throws(()=>save(prior,d),{code:"garden/cash-mismatch"});
+});

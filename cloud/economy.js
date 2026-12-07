@@ -5,6 +5,8 @@ const PRICE = [800,1200,2200,4000];
 const PAY = [200,500,800,1400];
 const RATE = [1,3,5,8];
 const FASTEST_BLOOM = [3,7,10,14];
+const MAX_FLOWER_UNITS = 13*13*5;
+const MAX_IDLE_RATE = MAX_FLOWER_UNITS*8;
 const MAX_MONEY = 9_000_000_000_000;
 export const GUEST_OPENING_LIMIT = 10000;
 const zero = keys => Object.fromEntries(keys.map(k=>[k,0]));
@@ -61,10 +63,35 @@ export function normalizeGuestOpening(raw) {
   d.flows=zero(FLOW); d.picks=zero(SPECIES); d.active_seconds=0; d.away_windows=0;
   return encode(d);
 }
+// Project the detailed game state into a small Firestore certificate. Rules can validate
+// this in one atomic document under their 1,000-expression limit. On load, recompute the
+// complete projection so a layout or detailed wallet inconsistent with it cannot open.
+function certificate(w) {
+  const s=w.stock, f=w.flow;
+  const units=SPECIES.map(k=>s[k][1]);
+  return {cash:w.cash,spent:f.buy+f.upgrade,idle:f.idle,paid:f.harvest,sold:f.sell,reward:f.reward,
+    picks:SPECIES.map(k=>w.picks[k]),units,slots:units.reduce((a,b)=>a+b,0),
+    assets:assetValue(s),rate:s.pines*2+units.reduce((v,n,i)=>v+n*RATE[i],0),
+    reserve:SPECIES.reduce((n,k)=>n+w.credit[k],0),claimed:w.claimed,at:w.at,origin:w.origin,
+    started:w.started,active:w.active,away:w.away};
+}
+function changes(a,b) {
+  return {spend:b.spent-a.spent,idle:b.idle-a.idle,pay:b.paid-a.paid,sell:b.sold-a.sold,
+    prize:b.reward-a.reward,picks:b.picks.map((n,i)=>n-a.picks[i]),dt:b.at-a.at,
+    active:b.active-a.active,away:b.away-a.away};
+}
+function envelope(record,wallet,raw,mutation,updatedAt) {
+  const proof=certificate(wallet);
+  return {revision:(record?.revision||0)+1,snapshot:raw,wallet,proof,
+    delta:record?.proof?changes(record.proof,proof):null,mutation,updatedAt};
+}
 export function readGardenCheckpoint(record) {
-  if(!record?.wallet) return record.snapshot;
+  if(!record?.wallet) {
+    if(record?.proof) throw accountingError("The cloud wallet is incomplete.");
+    return record.snapshot;
+  }
   const d=parse(record.snapshot),w=record.wallet;
-  if(d.cash!==w.cash || d.time!==w.at || d.goal_claimed!==w.claimed || (d.active_seconds || 0)!==w.active || (d.away_windows || 0)!==w.away ||
+  if(!equal(certificate(w),record.proof) || d.cash!==w.cash || d.time!==w.at || d.goal_claimed!==w.claimed || (d.active_seconds || 0)!==w.active || (d.away_windows || 0)!==w.away ||
     !equal(layout(d),w.stock) || !equal(tally(d.flows,FLOW),w.flow) || !equal(tally(d.picks,SPECIES),w.picks))
     throw accountingError("The cloud garden does not match its verified wallet.");
   return record.snapshot;
@@ -86,7 +113,7 @@ function accountStep(old,d) {
   const credit={};
   for(const [i,k] of SPECIES.entries()) {
     // Purchased and sold within a checkpoint is possible. Spending bounds transient capacity.
-    const peak=Math.max(old.stock[k][1],stock[k][1])+Math.floor(spend/(PRICE[i]/2));
+    const peak=Math.min(MAX_FLOWER_UNITS, Math.max(old.stock[k][1],stock[k][1])+Math.floor(spend/(PRICE[i]/2)));
     const extraLevels=Math.floor((f.upgrade-old.flow.upgrade)/(PRICE[i]/2));
     const upgradeCredit=Math.min(4*old.credit[k],extraLevels*FASTEST_BLOOM[i]);
     const remaining=old.credit[k]+upgradeCredit+elapsed*peak-(p[k]-old.picks[k])*FASTEST_BLOOM[i];
@@ -94,7 +121,7 @@ function accountStep(old,d) {
     credit[k]=Math.min(remaining,stock[k][1]*FASTEST_BLOOM[i]);
   }
   const rate=s=>s.pines*2+SPECIES.reduce((n,k,i)=>n+s[k][1]*RATE[i],0);
-  const maxRate=Math.max(rate(stock),rate(old.stock))+Math.floor(spend/100);
+  const maxRate=Math.min(MAX_IDLE_RATE, Math.max(rate(stock),rate(old.stock))+Math.floor(spend/100));
   const active=d.active_seconds||0, away=d.away_windows||0;
   const played=active-old.active, absences=away-old.away;
   if(!Number.isSafeInteger(played) || !Number.isSafeInteger(absences) || played<0 || absences<0 ||
@@ -122,14 +149,14 @@ export function makeGardenCheckpoint(record,raw,mutation,stamp) {
     wallet.legacyCash=prior.cash;
     // Pin the old snapshot byte-for-byte before the game upgrades it or applies away
     // earnings. Old server commit time anchors the first absence across the upgrade.
-    return {revision:record.revision+1,snapshot:record.snapshot,wallet,mutation,updatedAt:stamp};
+    return envelope(record,wallet,record.snapshot,mutation,stamp);
   } else {
     // A new owner may arrive with guest play but no previous trusted history.
     // Guest onboarding already reset counters before switching to this account.
     d.cash=Math.min(d.cash,GUEST_OPENING_LIMIT); d.flows=zero(FLOW); d.picks=zero(SPECIES); d.active_seconds=0; d.away_windows=0;
     wallet=opening(d,stamp);
   }
-  return {revision:(record?.revision || 0)+1,snapshot:encode(d),wallet,mutation,updatedAt:stamp};
+  return envelope(record,wallet,encode(d),mutation,stamp);
 }
 export function mergeWalletForLayout(record,deviceRaw) {
   const cloud=parse(readGardenCheckpoint(record)), local=parse(deviceRaw);

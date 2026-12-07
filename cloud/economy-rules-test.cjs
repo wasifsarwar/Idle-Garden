@@ -45,15 +45,21 @@ async function main() {
     await assert.rejects(setDoc(ref,update),denied);
     prior=(await getDoc(ref)).data();
     // Use legitimate next revision and timestamp for each isolated validation check.
-    const attempt=()=>({...prior,revision:prior.revision+1,mutation:randomUUID(),updatedAt:serverTimestamp(),
-      wallet:{...prior.wallet,flow:{...prior.wallet.flow},picks:{...prior.wallet.picks}}});
-    const replaceCash=(r,cash)=>{r.wallet.cash=cash;r.snapshot=JSON.stringify({...JSON.parse(r.snapshot),cash});};
+    const attempt=()=>checkpoint(prior, JSON.parse(readGardenCheckpoint(prior)));
+    const replaceCash=(r,cash)=>{r.proof.cash=cash; r.wallet.cash=cash;r.snapshot=JSON.stringify({...JSON.parse(r.snapshot),cash});};
     const unsupported=attempt();replaceCash(unsupported,8000);await assert.rejects(setDoc(ref,unsupported),denied);
     const snapshot=attempt();snapshot.snapshot=JSON.stringify({...JSON.parse(snapshot.snapshot),cash:8000});
     await assert.rejects(setDoc(ref,snapshot),denied);
     const premature=attempt();replaceCash(premature,prior.wallet.cash+1000);premature.wallet.picks.daisy+=5;premature.wallet.flow.harvest+=1000;
+    premature.proof.paid+=1000;premature.delta.pay+=1000;premature.proof.picks[0]+=5;premature.delta.picks[0]+=5;
     await assert.rejects(setDoc(ref,premature),denied);
-    const future=attempt();future.wallet.at+=100000;await assert.rejects(setDoc(ref,future),denied);
+    const future=attempt();future.wallet.at+=100000;future.proof.at+=100000;future.delta.dt+=100000;await assert.rejects(setDoc(ref,future),denied);
+    const oversized=attempt();
+    oversized.wallet.at+=100;oversized.wallet.active+=100;
+    oversized.wallet.flow.buy+=100000000;oversized.wallet.flow.idle+=100000000;
+    oversized.proof.at+=100;oversized.delta.dt+=100;oversized.proof.active+=100;oversized.delta.active+=100;
+    oversized.proof.spent+=100000000;oversized.proof.idle+=100000000;oversized.delta.spend+=100000000;oversized.delta.idle+=100000000;
+    await assert.rejects(setDoc(ref,oversized),denied);
     const oldStyle=attempt();delete oldStyle.wallet;await assert.rejects(setDoc(ref,oldStyle),denied);
     console.log("Rejected foreign access, replay, unsupported balance, premature production, invalid clock, and old client.");
     data.cash-=1200;data.flows.buy+=1200;data.pots.push([1,0,1020,"pansy"]);
@@ -68,6 +74,23 @@ async function main() {
     await setDoc(ref,checkpoint(prior,data));
     prior=(await getDoc(ref)).data();assert.equal(JSON.parse(readGardenCheckpoint(prior)).cash,data.cash);
     console.log("Allowed single earned reward.");
+    // Stress the maximum case for rule evaluations, with every species, idle and asset
+    // values changing together within the same valid transaction.
+    const mixedOwner=client(), mixedUid=await identify(mixedOwner), mixedRef=doc(mixedOwner.db,"gardens",mixedUid), mixed=fixture();
+    mixed.cash=10000;
+    mixed.ground.push([2,0,"grass"],[3,0,"grass"],[4,0,"grass"]);
+    mixed.pots.push([2,0,1000,"pansy"],[3,0,1000,"tulip"],[4,0,1000,"sunflower"]);
+    await setDoc(mixedRef,checkpoint(null,mixed));
+    const beforeMixed=(await getDoc(mixedRef)).data();
+    mixed.flows.upgrade+=4100;mixed.cash-=4100;
+    mixed.upgrades=[[1,1,2],[2,0,2],[3,0,2],[4,0,2]];
+    mixed.time+=20;mixed.away_windows++;
+    for(const key of ["daisy","pansy","tulip","sunflower"])mixed.picks[key]=2;
+    mixed.flows.harvest=2*(200+500+800+1400);mixed.flows.idle=20*(1+3+5+8)*2;
+    mixed.cash+=mixed.flows.harvest+mixed.flows.idle;
+    await setDoc(mixedRef,checkpoint(beforeMixed,mixed));
+    assert.equal(JSON.parse(readGardenCheckpoint((await getDoc(mixedRef)).data())).cash,mixed.cash);
+    console.log("Allowed four simultaneous species harvests, multiple upgrades and changed stock at one checkpoint.");
     // Seed a pre-release fixture through the emulator's local administrator interface.
     // No production endpoint or service credential is involved.
     const legacyClient=client(),legacyUid=await identify(legacyClient);

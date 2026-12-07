@@ -9,7 +9,7 @@ const production = require("../cloud/firebase-config.json");
 const url = new URL(process.argv[2] || "http://127.0.0.1:8000");
 const emulator = ["localhost","127.0.0.1"].includes(url.hostname) && url.searchParams.get("emulator") === "1";
 const config = emulator ? {projectId:"demo-sprout-garden",apiKey:"demo-key",appId:"1:123:web:demo"} : production;
-const controls=process.env.GARDEN_MOBILE_FIXTURE || emulator ? require("./mobile-fixture.cjs").mobileFixture()
+const controls=(process.env.GARDEN_MOBILE_FIXTURE || emulator) ? require("./mobile-fixture.cjs").mobileFixture()
   : {world:{starter:[231,454],bed:[220,419]},screens:{opening:{Save:[381,94]}}};
 const sleep = ms => new Promise(resolve=>setTimeout(resolve,ms));
 async function until(read, accepts, label, maxMs=35000) {
@@ -68,12 +68,17 @@ async function menu(page) {
   await page.touchscreen.tap(...controls.screens.opening.Save);
   await page.locator("#account-dialog[open]").waitFor({timeout:12000});
 }
+async function memberReady(page,account) {
+  await page.locator("#account-dialog[open] #account-member").waitFor({timeout:25000});
+  await page.locator("#account-out:enabled").waitFor({timeout:25000});
+  await until(()=>disk(page,account.auth.currentUser.uid),g=>!!g,"account garden on this device");
+}
 async function legacyLogin(page,account) {
   await page.locator("#account-legacy summary").click();
   await page.getByLabel("Account email",{exact:true}).fill(account.email);
   await page.getByLabel("Current password",{exact:true}).fill(account.password);
   await page.getByRole("button",{name:"Open my existing garden"}).click();
-  await page.locator("#account-member").waitFor({timeout:25000});
+  await memberReady(page,account);
 }
 async function googleLogin(page,account,link=false) {
   const [popup]=await Promise.all([page.waitForEvent("popup"),page.locator(link?"#account-link-google":"#account-google").click()]);
@@ -83,7 +88,7 @@ async function googleLogin(page,account,link=false) {
     return;
   }
   await popup.waitForURL("**/emulator/auth/handler?**",{waitUntil:"domcontentloaded"});
-  const add=popup.getByRole("button",{name:"Add new account"});
+  const add=popup.locator("#add-account-button").getByRole("button",{name:"Add new account"});
   await add.waitFor();
 
   const existing=popup.locator(".js-reuse-account").filter({hasText:account.email});
@@ -94,7 +99,7 @@ async function googleLogin(page,account,link=false) {
     await popup.locator("#display-name-input").fill("Garden tester");
     await popup.locator("#sign-in").click();
   }
-  await page.locator("#account-member").waitFor({timeout:25000});
+  await memberReady(page,account);
   await page.locator("#account-link-google").waitFor({state:"hidden",timeout:15000});
 }
 const emulatorMail="http://127.0.0.1:9099/emulator/v1/projects/demo-sprout-garden/oobCodes";

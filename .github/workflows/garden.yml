@@ -7,7 +7,7 @@ permissions:
   contents: read
 concurrency:
   group: garden-pages
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   wallet:
     timeout-minutes: 10

@@ -2,101 +2,81 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     match /gardens/{owner} {
-      function owns() { return request.auth != null && request.auth.uid == owner; }
-      function sane(n) { return n is int && n>=0 && n<=9007199254740991; }
-      function high(a,b) { return a>b ? a : b; }
+      function owns() { return request.auth!=null && request.auth.uid==owner; }
       function low(a,b) { return a<b ? a : b; }
+      function high(a,b) { return a>b ? a : b; }
       function header(d) {
-        return d.keys().hasOnly(['revision','snapshot','mutation','updatedAt','wallet']) &&
-          d.updatedAt==request.time && d.mutation is string && d.mutation.size()==36 &&
-          d.snapshot is string && d.snapshot.size()<=24000 && sane(d.wallet.cash) &&
-          d.wallet.cash<=9000000000000 && d.snapshot.matches('^\\{"cash":'+string(d.wallet.cash)+',.*');
+        let p=d.proof;
+        return d.keys().hasOnly(['snapshot','wallet','proof','delta','revision','mutation','updatedAt']) &&
+          d.wallet is map && d.updatedAt==request.time && d.mutation is string && d.mutation.size()==36 &&
+          p.cash is int && p.cash>=0 && p.cash<=9000000000000 &&
+          d.snapshot.size()<=24000 && d.snapshot.matches('^\\{"cash":'+string(p.cash)+',.*');
       }
-      // All production quantities are bounded by a finite map and a finite pot level.
-      // Asset values are catalog half-price units including the pot's upgrade investment.
-      function crop(c) {
-        return c[1] is int && c[2] is int && c[1]>=0 && c[1]<=845 &&
-          c[2]>=c[1] && c[2]<=2028;
+      // The honest game recomputes this compact certificate from the entire saved layout
+      // and wallet on load. The backend enforces independent upper bounds even if the
+      // client changes both copies. Slots are level-weighted, up to five per tile.
+      function capacity(p) {
+        return p.slots is int && p.slots>=0 && p.slots<=845 &&
+          p.rate is int && p.rate>=0 && p.rate<=6760 &&
+          p.assets is int && p.assets>=0 && p.assets<=6000000 &&
+          p.reserve is int && p.reserve>=0 && p.reserve<=14*p.slots;
       }
-      function stock(s) {
-        return crop(s.daisy) && crop(s.pansy) && crop(s.tulip) && crop(s.sunflower) &&
-          s.land is int && s.paths is int && s.cottages is int && s.pines is int &&
-          s.land>=1 && s.land<=169 && s.paths>=0 && s.pines>=0 && s.cottages>=0 &&
-          s.paths+s.pines+s.cottages<s.land && s.daisy[1]+s.pansy[1]+s.tulip[1]+s.sunflower[1]<=845;
+      function opened(p) {
+        return capacity(p) && p.at is int && p.at>=0 && p.at<=32503680000 && p.at==p.origin &&
+          p.claimed is bool && p.active==0 && p.away==0 && p.spent==0 && p.paid==0 && p.sold==0 &&
+          p.idle==0 && p.reward==0 && p.picks==[0,0,0,0];
       }
-      function assets(s) {
-        return 400*s.land+200*s.paths+1800*s.pines+3600*s.cottages+
-          400*s.daisy[2]+600*s.pansy[2]+1100*s.tulip[2]+2000*s.sunflower[2];
+      function validOpen(d) {
+        return d.delta==null && opened(d.proof) && d.proof.started==request.time && d.proof.cash<=10000;
       }
-      function rate(s) { return s.daisy[1]+3*s.pansy[1]+5*s.tulip[1]+8*s.sunflower[1]+2*s.pines; }
-      function opens(w) {
-        let s=w.stock;
-        return w.origin==w.at && w.at is int && w.at>=0 && w.at<=32503680000 &&
-          w.active==0 && w.away==0 && w.claimed is bool && stock(s) &&
-          w.flow=={'buy':0,'upgrade':0,'sell':0,'idle':0,'harvest':0,'reward':0} &&
-          w.picks=={'daisy':0,'pansy':0,'tulip':0,'sunflower':0} &&
-          w.credit=={'daisy':s.daisy[1]*3,'pansy':s.pansy[1]*7,'tulip':s.tulip[1]*10,'sunflower':s.sunflower[1]*14};
+      function migration(d) {
+        return d.delta==null && opened(d.proof) && d.snapshot==resource.data.snapshot &&
+          d.proof.started==resource.data.updatedAt && d.proof.started<=request.time;
       }
-      function migrate(d) {
-        return d.wallet.legacyCash==d.wallet.cash && d.snapshot==resource.data.snapshot &&
-          d.wallet.started==resource.data.updatedAt && d.wallet.started<=request.time && opens(d.wallet);
+      function currency(o,n,e) {
+        return e.spend is int && e.spend>=0 && n.spent==o.spent+e.spend &&
+          e.idle is int && e.idle>=0 && n.idle==o.idle+e.idle &&
+          e.pay is int && e.pay>=0 && n.paid==o.paid+e.pay &&
+          e.sell is int && e.sell>=0 && n.sold==o.sold+e.sell &&
+          e.prize is int && e.prize>=0 && n.reward==o.reward+e.prize && n.reward<=1000 &&
+          n.claimed is bool && (n.claimed==o.claimed ? e.prize==0 : !o.claimed) &&
+          n.cash==o.cash+e.idle+e.pay+e.sell+e.prize-e.spend &&
+          n.assets+2*e.sell<=o.assets+e.spend &&
+          (n.rate-o.rate)*100<=e.spend && (n.slots-o.slots)*400<=e.spend;
       }
-      function flow(a,b) {
-        // Old values are already valid. Checking type and monotonicity together reduces
-        // the evaluator cost on every checkpoint.
-        return b.buy is int && b.buy>=a.buy && b.upgrade is int && b.upgrade>=a.upgrade &&
-          b.harvest is int && b.harvest>=a.harvest && b.idle is int && b.idle>=a.idle &&
-          b.sell is int && b.sell>=a.sell && b.reward is int && b.reward>=a.reward && b.reward<=1000;
+      function clock(o,n,e) {
+        return n.origin==o.origin && n.started==o.started && e.dt is int && e.dt>=0 && n.at==o.at+e.dt &&
+          (n.at-n.origin-120)*1000<=request.time.toMillis()-n.started.toMillis() &&
+          e.active is int && e.active>=0 && n.active==o.active+e.active &&
+          e.away is int && e.away>=0 && n.away==o.away+e.away && e.active+11*e.away<=e.dt;
       }
-      function flower(o,n,k,sec,price,spend,dt) {
-        let picked=n.picks[k]-o.picks[k];
-        let oldCredit=o.credit[k];
-        let newCredit=n.credit[k];
-        let planted=n.stock[k][1];
-        // An unchanged receipt and unchanged reserve consume no additional entitlement.
-        return n.picks[k] is int && newCredit is int && picked>=0 && newCredit>=0 && newCredit<=planted*sec &&
-          ((picked==0 && newCredit<=oldCredit) ||
-            newCredit+picked*sec <= oldCredit +
-              low(4*oldCredit,int((n.flow.upgrade-o.flow.upgrade) / price)*sec) +
-              dt*(high(o.stock[k][1],planted)+int(spend / price)));
+      function picks(o,n,e,i,price) {
+        let x=e.picks[i];
+        return x is int && x>=0 && n.picks[i]==o.picks[i]+x &&
+          (x==0 || o.units[i]>0 || n.units[i]>0 || e.spend>=price);
       }
-      function harvested(a,b) {
-        return (b.daisy-a.daisy)*200+(b.pansy-a.pansy)*500+(b.tulip-a.tulip)*800+(b.sunflower-a.sunflower)*1400;
+      function produced(o,n,e) {
+        let p=e.picks;
+        let due=p[0]*200+p[1]*500+p[2]*800+p[3]*1400;
+        let work=p[0]*3+p[1]*7+p[2]*10+p[3]*14;
+        let ability=low(845,high(o.slots,n.slots)+int(e.spend / 400));
+        let income=low(6760,high(o.rate,n.rate)+int(e.spend / 100));
+        return picks(o,n,e,0,800) && picks(o,n,e,1,1200) && picks(o,n,e,2,2200) && picks(o,n,e,3,4000) &&
+          e.pay<=due && (e.pay==due || o.cash+e.pay+e.sell+e.prize+e.idle>=9000000000000) &&
+          e.idle<=low(e.dt,e.active+28800*e.away)*income &&
+          n.reserve+work<=o.reserve+low(4*o.reserve,int(e.spend / 20))+e.dt*ability;
       }
-      function growing(o,n,cost,dt) {
-        return flower(o,n,'daisy',3,400,cost,dt) && flower(o,n,'pansy',7,600,cost,dt) &&
-          flower(o,n,'tulip',10,1100,cost,dt) && flower(o,n,'sunflower',14,2000,cost,dt);
-      }
-      function timing(o,n,cost,dt) {
-        let active=n.active-o.active;
-        let away=n.away-o.away;
-        return dt>=0 && n.at is int && n.active is int && n.away is int &&
-          n.at-n.origin<=int((request.time.toMillis()-n.started.toMillis()) / 1000)+120 &&
-          active>=0 && away>=0 && active+11*away<=dt &&
-          n.flow.idle-o.flow.idle<=low(dt,active+28800*away)*(high(rate(o.stock),rate(n.stock))+int(cost / 100));
-      }
-      function step(o,n) {
-        let a=o.flow;
-        let b=n.flow;
-        let spend=b.buy-a.buy+b.upgrade-a.upgrade;
-        let harvestedCash=b.harvest-a.harvest;
-        let proceeds=harvestedCash+(b.idle-a.idle)+(b.sell-a.sell)+(b.reward-a.reward);
-        let total=harvested(o.picks,n.picks);
-        let dt=n.at-o.at;
-        return n.started==o.started && n.origin==o.origin && (n.stock==o.stock || stock(n.stock)) &&
-          n.claimed is bool && (n.claimed==o.claimed ? b.reward==a.reward : (!o.claimed && n.claimed)) &&
-          flow(a,b) && n.cash==o.cash+proceeds-spend &&
-          harvestedCash<=total && (harvestedCash==total || o.cash+proceeds>=9000000000000) &&
-          assets(n.stock)-assets(o.stock)+2*(b.sell-a.sell)<=spend &&
-          timing(o,n,spend,dt) && growing(o,n,spend,dt);
+      function proceed(d) {
+        let o=resource.data.proof;
+        let n=d.proof;
+        let e=d.delta;
+        return capacity(n) && currency(o,n,e) && clock(o,n,e) && produced(o,n,e);
       }
       allow get, delete: if owns();
-      allow create: if owns() && request.resource.data.revision==1 && header(request.resource.data) &&
-        request.resource.data.wallet.cash<=10000 && request.resource.data.wallet.started==request.time &&
-        opens(request.resource.data.wallet);
+      allow create: if owns() && request.resource.data.revision==1 && header(request.resource.data) && validOpen(request.resource.data);
       allow update: if owns() && request.resource.data.revision==resource.data.revision+1 &&
         request.resource.data.mutation!=resource.data.mutation && header(request.resource.data) &&
-        ('wallet' in resource.data ? step(resource.data.wallet,request.resource.data.wallet) : migrate(request.resource.data));
+        ('proof' in resource.data ? proceed(request.resource.data) : migration(request.resource.data));
     }
   }
 }
