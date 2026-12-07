@@ -14,11 +14,12 @@ const CATEGORIES := {
 	"Flowers": ["pot","pansy","tulip","sunflower","Seed packets"],
 	"Seed packets": ["poppy","lavender","bluebell"],
 	"Buildings": ["cottage","pine","Decor"],
-	"Decor": ["bench","birdbath","lantern"]
+	"Decor": ["bench","birdbath","lantern","fountain","coffee","lamp"]
 }
 const CATEGORY_PARENT := {"Grass colors":"Ground","Paving finishes":"Ground","Seed packets":"Flowers","Decor":"Buildings"}
 const CAPTIONS := {
 	"bench":"Cedar bench","birdbath":"Songbird bath","lantern":"Amber lantern",
+	"fountain":"Tiered fountain","coffee":"Coffee cart","lamp":"Garden lamp",
 	"move":"Move", "inspect":"Inspect", "remove":"Remove", "avatar":"Gardener", "postcard":"Postcard",
 	"land":"Land", "path":"Sidewalk", "pot":"Daisy", "pansy":"Pansy", "tulip":"Tulip",
 	"poppy":"California poppy","lavender":"Lavender","bluebell":"Bluebell",

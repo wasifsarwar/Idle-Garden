@@ -34,8 +34,8 @@ const SEEDS := {
 const LOOKS := ["neutral","feminine","masculine"]
 const PRONOUNS := ["they/them","she/her","he/him"]
 const PRICES := {
-	"bench":600,"birdbath":1200,"lantern":1600,
-	"land":400,"path":200,"pot":800,"pansy":1200,"tulip":2200,"sunflower":4000,
+	"bench":600,"birdbath":1200,"lantern":1600,"fountain":2000,"coffee":1500,"lamp":2500,
+	"land":400,"path":200,"bridge":600,"pot":800,"pansy":1200,"tulip":2200,"sunflower":4000,
 	"poppy":1200,"lavender":2200,"bluebell":4000,
 	"pine":1800,"cottage":3600,"grass_rose":100,"grass_sage":100,
 	"grass_lavender":200,"grass_honey":100,"grass_lagoon":200,"grass_russet":200,

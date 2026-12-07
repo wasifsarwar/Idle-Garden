@@ -1,7 +1,14 @@
 extends RefCounted
 
-const NAMES := {"bench":"Cedar bench","birdbath":"Songbird bath","lantern":"Amber lantern"}
-const HEIGHTS := {"bench":0.53,"birdbath":0.66,"lantern":0.95}
+const NAMES := {"bench":"Cedar bench","birdbath":"Songbird bath","lantern":"Amber lantern",
+	"fountain":"Tiered fountain","coffee":"Coffee cart","lamp":"Garden lamp"}
+const HEIGHTS := {"bench":0.53,"birdbath":0.66,"lantern":0.95,"fountain":0.8,"coffee":0.9,"lamp":1.05}
+# Working decorations act on their four neighboring tiles, and each effect applies once per tile.
+const EFFECTS := {
+	"fountain":"Neighboring flowers regrow 1s faster, up to their fully upgraded speed.",
+	"coffee":"A gardener who stops beside it walks faster for 30 seconds.",
+	"lamp":"Neighboring flowers bloom larger and pay one level more per harvest."
+}
 
 static func model(art,parent:Node3D,cell:Vector2i,kind:String,turns:int=0) -> Node3D:
 	var root:Node3D=art.group(parent, Vector3(cell.x,0.065,cell.y))
@@ -39,5 +46,8 @@ static func model(art,parent:Node3D,cell:Vector2i,kind:String,turns:int=0) -> No
 					art.box(root,Vector3(x,.655,z),Vector3(.024,.245,.024),"536b69")
 			art.round_shape(root,Vector3(0,.82,0),Vector3(.40,.13,.40),"5c7270",.17,4)
 			art.pebble(root,Vector3(0,.91,0),Vector3(.073,.09,.073),"d4a858")
+		_:
+			# Placeholder silhouettes for the working decorations until their art lands.
+			art.box(root,Vector3(0,HEIGHTS[kind]/2,0),Vector3(.5,HEIGHTS[kind],.5),"9fb7c2")
 	art.bake(root,key)
 	return root

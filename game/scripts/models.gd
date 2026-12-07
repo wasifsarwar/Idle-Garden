@@ -53,6 +53,16 @@ func _build_tile(g:Node3D,kind:String,finish:String,noise_i:int) -> void:
 			if i==0:
 				pebble(g,Vector3(x+0.02,0.019,z-0.08),Vector3(.059,.034,.048),"d6d8a5")
 
+# A walkable deck over water. Bit i of links is set when cell + Garden.STEPS[i] belongs to
+# the island, in STEPS order: up, right, down, left. Placeholder art; the deck is flush with sidewalks.
+func bridge(p: Node3D, cell: Vector2i, links: int) -> Node3D:
+	var g:=group(p,Vector3(cell.x,0,cell.y))
+	var key:="bridge/%d" % links
+	if use_baked(g,key): return g
+	box(g,Vector3(0,0.03,0),Vector3(0.96,0.04,0.96),"b98b5e")
+	bake(g,key)
+	return g
+
 func cottage(p: Node3D, cell:Vector2i, starter:bool) -> Node3D:
 	var g:=group(p,Vector3(cell.x,0,cell.y))
 	var key:="starter_house" if starter else "cottage"
