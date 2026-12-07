@@ -408,13 +408,17 @@ func _refresh_flower(stamp: int) -> void:
 	var value: int = garden.flower_value(sheet_cell)
 	var seconds: int = maxi(0,int(garden.pots[sheet_cell])-stamp)
 	var ready := "Ready to pick" if seconds == 0 else "Blooms in %ds" % seconds
-	flower_stats.text = "Pot level %d  ·  %s\n%s / sec  ·  %s per harvest" % [level,ready,_money(rate),_money(value)]
+	var stats := "Pot level %d  ·  %s\n%s / sec  ·  %s per harvest" % [level,ready,_money(rate),_money(value)]
+	if garden.lamp_lit(sheet_cell): stats += "\nLamp-lit  ·  pays one level more"
+	var boost: int = garden.fountain_boost(sheet_cell)
+	if boost > 0: stats += "\nFountain-fed  ·  regrows %ds faster" % boost
+	flower_stats.text = stats
 	var price: int = garden.upgrade_price(sheet_cell)
 	upgrade_button.visible = price >= 0
 	if price < 0:
 		flower_benefit.text = "Fully upgraded"
 		return
-	flower_benefit.text = "Level %d earns %s / sec and %s per harvest." % [level+1,_money(roundi(float(rate)/level)*(level+1)),_money(roundi(float(value)/level)*(level+1))]
+	flower_benefit.text = "Level %d earns %s / sec and %s per harvest." % [level+1,_money(roundi(float(rate)/level)*(level+1)),_money(garden.harvest_value(sheet_cell,level+1))]
 	upgrade_button.text = "Upgrade  " + _money(price)
 	upgrade_button.disabled = garden.cents < price
 
@@ -427,6 +431,7 @@ func confirm_removal(cell: Vector2i,state,_kind: String) -> void:
 	elif garden.pines.has(cell): thing = "pine"
 	elif garden.ground[cell] in ["home","cottage"]: thing = "cottage"
 	elif garden.ground[cell]=="path": thing = "sidewalk"
+	elif garden.ground[cell]=="bridge": thing = "bridge"
 	_start_sheet("remove","Remove " + thing)
 	sheet_cell = cell
 	var refund: int = garden.refund(cell)
@@ -452,6 +457,7 @@ func inspect_decor(cell:Vector2i,state) -> void:
 	var kind:String=state.decor[cell][0]
 	_start_sheet("decor",Furnishings.NAMES[kind])
 	sheet_cell=cell
+	if Furnishings.EFFECTS.has(kind): sheet_body.add_child(wrap_label(Furnishings.EFFECTS[kind],14,LEAF))
 	sheet_body.add_child(button("Turn 90°",_edit_decor.bind("turn"),true))
 	sheet_body.add_child(button("Move",_edit_decor.bind("relocate")))
 	sheet_body.add_child(button("Remove · "+_money(state.refund(cell))+" resale",_edit_decor.bind("offer_remove")))
@@ -470,7 +476,7 @@ func show_help() -> void:
 		sheet_body.add_child(wrap_label(help_details,14,LEAF))
 	sheet_body.add_child(wrap_label("Tap a ripe flower to harvest, or swipe across several. Tap a growing flower to see its timer and upgrades."))
 	sheet_body.add_child(wrap_label("Hold and drag a pot to move it. You can also choose Edit → Move, tap an object, then tap its destination."))
-	sheet_body.add_child(wrap_label("Choose Ground → Land once and tap along the shore. Done returns to harvesting. Gardeners walk on sidewalks to reach flowers."))
+	sheet_body.add_child(wrap_label("Choose Ground → Land once and tap along the shore. Done returns to harvesting. Gardeners walk on sidewalks and bridges to reach flowers."))
 	sheet_body.add_child(wrap_label("Pinch to zoom and use two fingers to pan around a larger island. On a mouse, scroll to zoom toward the pointer."))
 	layout.call_deferred()
 
@@ -635,10 +641,11 @@ func display(mode: String,money: int,rate: int,heading: String,detail: String,co
 		"drop": active_label.text = "Move · choose its new tile"
 		"inspect": active_label.text = "Inspect · choose a flower or decoration"
 		"remove": active_label.text = "Remove · choose an item"
-		"land": active_label.text = "Land · $4 each"
+		"land","bridge": active_label.text = "%s · %s each" % [GardenCatalog.CAPTIONS[mode],_money(garden.PRICES[mode])]
 		_:
 			if Furnishings.NAMES.has(mode):
 				active_label.text=Furnishings.NAMES[mode] if has_decor_preview else "%s · Tap grass to preview" % Furnishings.NAMES[mode]
+				if has_decor_preview and Furnishings.EFFECTS.has(mode): active_label.text+=" · "+Furnishings.EFFECTS[mode]
 			elif mode.begins_with("grass_") or mode.begins_with("path_"):
 				active_label.text = "%s · %s" % [GardenCatalog.CAPTIONS.get(mode,mode),detail]
 			elif garden != null and garden.PRICES.has(mode):

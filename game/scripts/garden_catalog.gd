@@ -8,7 +8,7 @@ signal back_pressed
 
 const CATEGORIES := {
 	"Edit": ["move","inspect","remove","avatar","postcard"],
-	"Ground": ["land","path","Grass colors","Paving finishes"],
+	"Ground": ["land","path","bridge","Grass colors","Paving finishes"],
 	"Grass colors": ["grass_rose","grass_sage","grass_lavender","grass_honey","grass_lagoon","grass_russet"],
 	"Paving finishes": ["path_brick","path_slate","path_sandstone","path_seaglass"],
 	"Flowers": ["pot","pansy","tulip","sunflower","Seed packets"],
@@ -21,7 +21,7 @@ const CAPTIONS := {
 	"bench":"Cedar bench","birdbath":"Songbird bath","lantern":"Amber lantern",
 	"fountain":"Tiered fountain","coffee":"Coffee cart","lamp":"Garden lamp",
 	"move":"Move", "inspect":"Inspect", "remove":"Remove", "avatar":"Gardener", "postcard":"Postcard",
-	"land":"Land", "path":"Sidewalk", "pot":"Daisy", "pansy":"Pansy", "tulip":"Tulip",
+	"land":"Land", "path":"Sidewalk", "bridge":"Bridge", "pot":"Daisy", "pansy":"Pansy", "tulip":"Tulip",
 	"poppy":"California poppy","lavender":"Lavender","bluebell":"Bluebell",
 	"sunflower":"Sunflower", "pine":"Pine", "cottage":"Cottage", "grass_rose":"Rose grass",
 	"grass_sage":"Sage grass", "grass_lavender":"Lavender grass", "path_brick":"Brick",
@@ -30,7 +30,7 @@ const CAPTIONS := {
 }
 const LOCK_HINT := {
 	"pansy":"Claim reward + own two pots", "pine":"Grow a pansy or poppy", "cottage":"Plant a pine",
-	"tulip":"Garden level 3","poppy":"Garden level 4","sunflower":"Garden level 5",
+	"tulip":"Garden level 3","bridge":"Garden level 3","poppy":"Garden level 4","sunflower":"Garden level 5",
 	"lavender":"Garden level 6","bluebell":"Garden level 7"
 }
 
@@ -155,6 +155,8 @@ func update_garden(garden, level: int, progress: String, format_money: Callable)
 				var packet: Dictionary = garden.SEEDS[key]
 				var payout: int = garden.SPECIES[packet.family].amount
 				caption += "\n%ds · %s per bloom" % [packet.seconds,format_money.call(payout)]
+			elif key == "pine":
+				caption += "\n+%s / sec idle" % format_money.call(garden.PINE_RATE)
 		item_buttons[key].disabled = not available
 		item_buttons[key].accessibility_name = caption.replace("\n",", ")
 		item_labels[key].text = caption

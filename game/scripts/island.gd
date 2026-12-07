@@ -10,6 +10,9 @@ const Furnishings = preload("res://scripts/furnishings.gd")
 const MISSING := Vector2i(99,99)
 const STEP_TIME := Gardeners.STEP_TIME
 const Worker = Gardeners.Worker
+# Land and bridges are bought on the water beside the island.
+const WATER_TOOLS := ["land","bridge"]
+const LIT_BLOOM_SCALE := 1.2
 
 var garden := Garden.new()
 var art := Models.new()
@@ -20,6 +23,7 @@ var postcard: Postcard
 var board := Node3D.new()
 var marks := Node3D.new()
 var plants := {}
+var lit_plants: Dictionary[Vector2i,bool] = {}
 var tile_nodes := {}
 var tile_styles := {}
 var item_nodes := {}
@@ -264,7 +268,7 @@ func _frame_camera() -> void:
 	var extent:=3.30
 	for cell:Vector2i in garden.ground:
 		extent=maxf(extent,Vector2(cell.x-middle.x,cell.y-middle.z).length()+.75)
-	if mode=="land": extent+=.62
+	if mode in WATER_TOOLS: extent+=.62
 	var fit:=maxf(7.10,maxf(extent*1.78/aspect,extent*1.62))
 	var pan_limit:=extent if postcard and postcard.visible else extent*(1.0-1.0/zoom_factor)
 	view_pan=view_pan.limit_length(pan_limit)
@@ -288,12 +292,21 @@ func _item_style(cell:Vector2i) -> String:
 
 func _paint_tile(cell:Vector2i,finish:String) -> void:
 	if tile_nodes.has(cell): _retire(tile_nodes[cell])
-	tile_nodes[cell]=art.tile(board,cell,garden.ground[cell],finish)
+	var kind:String=garden.ground[cell]
+	tile_nodes[cell]=art.bridge(board,cell,_links(cell)) if kind=="bridge" else art.tile(board,cell,kind,finish)
+
+# Bit i is set when the neighbor at Garden.STEPS[i] is part of the island.
+func _links(cell:Vector2i) -> int:
+	var links:=0
+	for i in Garden.STEPS.size():
+		if garden.ground.has(cell+Garden.STEPS[i]): links|=1<<i
+	return links
 
 func _refresh_cell(cell:Vector2i) -> void:
 	var ground_type:String=garden.ground[cell]
 	var finish:String=garden.finishes.get(cell,"")
-	var terrain:=ground_type+":"+finish
+	# A bridge deck follows the neighbors it joins, so it redraws when they change.
+	var terrain:=ground_type+":"+(str(_links(cell)) if ground_type=="bridge" else finish)
 	if tile_styles.get(cell)!=terrain:
 		_paint_tile(cell,finish)
 		tile_styles[cell]=terrain
@@ -336,6 +349,10 @@ func rebuild() -> void:
 		if old_type!=garden.ground[cell]:
 			topology_changed=true
 		_refresh_cell(cell)
+	# Lamps and pots change only with board edits, so each frame reads this cache.
+	lit_plants.clear()
+	for cell:Vector2i in plants:
+		if garden.lamp_lit(cell): lit_plants[cell]=true
 	gardeners.sync(garden, art, topology_changed)
 	var new_sightings:=butterfly_visitors.sync(garden)
 	if new_sightings!=0 and is_node_ready():
@@ -362,10 +379,11 @@ func refresh_marks() -> void:
 	for child in marks.get_children(): _retire(child)
 	if mode.is_empty(): return
 	var positions:=PackedVector3Array()
+	var height:=-.345 if mode in WATER_TOOLS else .06
 	for x in range(-Garden.BOUND,Garden.BOUND+1):
 		for z in range(-Garden.BOUND,Garden.BOUND+1):
 			if not _eligible(mode,Vector2i(x,z)): continue
-			positions.append(Vector3(x,-.345 if mode=="land" else .06,z))
+			positions.append(Vector3(x,height,z))
 	if positions.is_empty(): return
 	# All destination outlines share a single draw call.
 	var mesh:=BoxMesh.new()
@@ -397,7 +415,7 @@ func _process(delta:float) -> void:
 	for cell:Vector2i in plants:
 		var plant:Node3D=plants[cell]
 		var progress:=1.0-clampf((float(garden.pots[cell])-stamp)/garden.bloom_time(cell),0,1)
-		plant.scale=Vector3.ONE*(.19+.81*progress)
+		plant.scale=Vector3.ONE*(.19+.81*progress)*(LIT_BLOOM_SCALE if lit_plants.has(cell) else 1.0)
 		plant.rotation.z=.034*sin(elapsed*1.6+cell.x)
 	gardeners.advance(delta, elapsed, stamp)
 	if last_draw!=stamp:
@@ -420,6 +438,7 @@ func update_hud() -> void:
 			"move": detail="Choose an item to move."
 			"drop": detail="Choose open grass for this item."
 			"land": detail="Tap water to add land. Select Done when finished."
+			"bridge": detail="Tap water beside the island to add a bridge. Select Done when finished."
 			"inspect": detail="Choose a flower or a decoration."
 			"remove","sell","discard": detail="Tap an item to see its refund."
 			"cottage": detail="Place on grass. A sidewalk lets the gardener reach flowers."
@@ -430,6 +449,7 @@ func update_hud() -> void:
 			detail="Tap open grass to preview. Tap again to place."
 			if decor_target!=MISSING:
 				detail="Tap again to place %s for $%d." % [Furnishings.NAMES[mode],int(Garden.PRICES[mode])/100]
+			if Furnishings.EFFECTS.has(mode): detail+=" "+Furnishings.EFFECTS[mode]
 		if _finish_tool() and not brush_receipt.is_empty(): detail=brush_receipt
 		if finish_preview!=MISSING: detail="Tap the same tile to buy this finish."
 		if brushing:
@@ -541,7 +561,7 @@ func pick_cell(at:Vector2,include_items:bool) -> Vector2i:
 				closest=cell
 				best=dist
 		if closest!=MISSING: return closest
-	var hit:=_surface(at,-.345 if mode=="land" else 0.0)
+	var hit:=_surface(at,-.345 if mode in WATER_TOOLS else 0.0)
 	return Vector2i(roundi(hit.x),roundi(hit.z))
 
 func _move_selected(cell:Vector2i) -> bool:
@@ -630,9 +650,8 @@ func interact(cell:Vector2i) -> void:
 				update_hud()
 				return
 			if garden.buy(mode,cell,now()):
-				var keep_land:=mode=="land"
 				var cottage:=mode=="cottage"
-				if not keep_land: reset_tool()
+				if mode not in WATER_TOOLS: reset_tool()
 				rebuild()
 				save()
 				if cottage and gardeners.needs_sidewalk(cell): say("Connect a sidewalk.")
