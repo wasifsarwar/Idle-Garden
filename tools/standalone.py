@@ -10,6 +10,7 @@ source = Path(sys.argv[1])
 destination = Path(sys.argv[2])
 assets = {}
 html = (source / "index.html").read_text()
+html = re.sub(r'<script src="accounts(?:-[a-f0-9]+)?\.js"></script>', "", html)
 config = json.loads(re.search(r"^const config = (.+);$", html, re.MULTILINE)[1])
 for name in ("index.wasm", config.get("mainPack", "index.pck")):
     assets[name] = base64.b64encode(gzip.compress((source / name).read_bytes(), mtime=0)).decode()

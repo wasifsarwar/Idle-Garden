@@ -79,10 +79,10 @@ func tile(p: Node3D, cell: Vector2i, kind: String) -> void:
 			if i==0:
 				pebble(g,Vector3(x+0.02,0.019,z-0.08),Vector3(.059,.034,.048),"d6d8a5")
 
-func cottage(p: Node3D) -> void:
-	var g:=group(p,Vector3(-1,0,-1))
+func cottage(p: Node3D, cell:Vector2i, starter:bool) -> void:
+	var g:=group(p,Vector3(cell.x,0,cell.y))
 	box(g,Vector3(0,.08,0),Vector3(.90,.16,.90),"a99aad")
-	box(g,Vector3(0,.46,0),Vector3(.80,.64,.75),"d77476")
+	box(g,Vector3(0,.46,0),Vector3(.80,.64,.75),"d77476" if starter else "779eae")
 	for x: float in [-.385,.385]:
 		box(g,Vector3(x,.45,.376),Vector3(.048,.64,.043),"b6656a")
 	box(g,Vector3(0,.39,.395),Vector3(.24,.48,.053),"876d82")
@@ -154,11 +154,11 @@ func pine(p:Node3D, cell:Vector2i) -> void:
 	round_shape(g,Vector3(0,.73,0),Vector3(.60,.54,.60),"4a9380",0,7)
 	round_shape(g,Vector3(0,.94,0),Vector3(.41,.47,.41),"65a78d",0,7)
 
-func gardener(p:Node3D) -> Node3D:
+func gardener(p:Node3D, starter:bool) -> Node3D:
 	var g:=group(p)
 	for x: float in [-.068,.068]:
 		box(g,Vector3(x,.073,.018),Vector3(.085,.14,.109),"785744")
-	round_shape(g,Vector3(0,.23,0),Vector3(.24,.22,.18),"708b70",.83,8)
+	round_shape(g,Vector3(0,.23,0),Vector3(.24,.22,.18),"708b70" if starter else "8d76ac",.83,8)
 	box(g,Vector3(0,.23,.093),Vector3(.14,.16,.021),"c58e58")
 	for x: float in [-.143,.143]:
 		var arm:=pebble(g,Vector3(x,.251,0),Vector3(.075,.16,.08),"c28f6a")

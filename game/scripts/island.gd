@@ -13,10 +13,13 @@ var camera := Camera3D.new()
 var board := Node3D.new()
 var marks := Node3D.new()
 var plants := {}
-var walker: Node3D
-var route: Array[Vector2i] = []
-var leg := 0
-var stride := 0.0
+class Worker:
+	var model: Node3D
+	var route: Array[Vector2i]
+	var leg := 0
+	var stride := 0.0
+
+var workers: Dictionary[Vector2i,Worker] = {}
 var elapsed := 0.0
 var mode := ""
 var picked := MISSING
@@ -35,6 +38,10 @@ var last_write := 0
 const SAVE_NAME := "sprout-idle-garden-%d.json"
 const V1_SAVE_NAME := "sprout-isle-%d.json"
 var save_directory := "user://"
+var original_directory: String
+var account_uid := ""
+var web_accounts: JavaScriptObject
+var account_callback: JavaScriptObject
 var revision := 0
 var storage_error := ""
 var save_blocked := false
@@ -43,6 +50,7 @@ func now() -> int:
 	return int(Time.get_unix_time_from_system())
 
 func _ready() -> void:
+	original_directory=save_directory
 	var stamp:=now()
 	_load_save(stamp)
 	var away:=stamp-garden.last_income
@@ -74,16 +82,63 @@ func _ready() -> void:
 	sky.environment=environment
 	add_child(sky)
 	art.scenery(self)
-	walker=art.gardener(self)
 	add_child(hud)
 	hud.tool_selected.connect(select_tool)
 	hud.claim.connect(_claim)
-	hud.backup_requested.connect(func(): hud.show_backup(garden.encode()))
+	hud.backup_requested.connect(open_account)
+	if OS.has_feature("web"):
+		web_accounts=JavaScriptBridge.get_interface("SproutAccounts")
+		if web_accounts:
+			account_callback=JavaScriptBridge.create_callback(_account_action)
+			web_accounts.bind(account_callback)
 	hud.restore.connect(_restore)
 	get_viewport().size_changed.connect(_frame_camera)
 	rebuild()
 	save()
 	update_hud()
+
+func open_account() -> void:
+	if web_accounts:
+		web_accounts.open()
+	else:
+		hud.show_backup(garden.encode())
+
+func _account_action(args:Array) -> void:
+	if args.size()!=3: return
+	if args[0]=="backup":
+		hud.show_backup(garden.encode())
+		return
+	var uid:=String(args[1])
+	var raw:=String(args[2])
+	var restored:=Garden.new()
+	if uid.length()>128 or (not uid.is_empty() and not ("u"+uid).is_valid_identifier()):
+		web_accounts.applied(false)
+		return
+	if not raw.is_empty() and not restored.decode(raw):
+		web_accounts.applied(false)
+		return
+	var directory:=original_directory if uid.is_empty() else original_directory.path_join("account-"+uid)
+	if not uid.is_empty() and DirAccess.make_dir_recursive_absolute(directory)!=OK:
+		web_accounts.applied(false)
+		return
+	account_uid=uid
+	save_directory=directory
+	garden=Garden.new()
+	revision=0
+	save_blocked=false
+	storage_error=""
+	_load_save(now())
+	if not raw.is_empty():
+		garden=restored
+		save_blocked=false
+	garden.settle(now())
+	reset_tool()
+	hud.modal.hide()
+	rebuild()
+	var previous_revision:=revision
+	save()
+	update_hud()
+	web_accounts.applied(revision>previous_revision)
 
 func _load_save(stamp:int) -> void:
 	var found:=false
@@ -121,6 +176,7 @@ func save() -> void:
 	file.close()
 	revision=next
 	last_write=now()
+	if web_accounts: web_accounts.saved(account_uid,garden.encode())
 	storage_error="" if OS.is_userfs_persistent() else "Temporary storage. Copy your garden save."
 
 func _restore(raw:String) -> void:
@@ -166,20 +222,31 @@ func rebuild() -> void:
 	plants.clear()
 	for cell:Vector2i in garden.ground:
 		art.tile(board,cell,garden.ground[cell])
-	art.cottage(board)
+	for cell:Vector2i in garden.ground:
+		if garden.ground[cell] in ["home","cottage"]:
+			art.cottage(board,cell,cell==Garden.HOME)
 	for cell:Vector2i in garden.pines:
 		art.pine(board,cell)
 	for cell:Vector2i in garden.pots:
 		plants[cell]=art.planter(board,cell,garden.pansies.has(cell))
-	var previous:=walker.position
-	route=garden.walk_route()
-	leg=0
-	for i in route.size():
-		if Vector2(previous.x,previous.z).distance_to(Vector2(route[i]))<.1:
-			leg=i
-			break
-	stride=0
-	if not route.is_empty(): walker.position=Vector3(route[leg].x,.067,route[leg].y)
+	for home:Vector2i in workers.keys():
+		if garden.ground.get(home) not in ["home","cottage"]:
+			workers[home].model.queue_free()
+			workers.erase(home)
+	for home:Vector2i in garden.ground:
+		if garden.ground[home] not in ["home","cottage"]: continue
+		var fresh:=not workers.has(home)
+		if fresh:
+			var worker:=Worker.new()
+			worker.model=art.gardener(self,home==Garden.HOME)
+			workers[home]=worker
+		var w:=workers[home]
+		var previous:=w.route[w.leg] if not w.route.is_empty() else home
+		w.route=garden.walk_route(home)
+		w.leg=maxi(0,w.route.find(previous))
+		w.stride=0 if home==Garden.HOME else STEP_TIME*.45
+		var start:=w.route[w.leg] if not w.route.is_empty() else home
+		w.model.position=Vector3(start.x,.067,start.y)
 	refresh_marks()
 	_frame_camera()
 
@@ -213,23 +280,24 @@ func _process(delta:float) -> void:
 		var progress:=1.0-clampf((float(garden.pots[cell])-stamp)/garden.bloom_time(cell),0,1)
 		plant.scale=Vector3.ONE*(.19+.81*progress)
 		plant.rotation.z=.034*sin(elapsed*1.6+cell.x)
-	if route.size()>0:
-		stride+=minf(delta,0.15)
-		if stride>=STEP_TIME:
-			stride-=STEP_TIME
-			leg=(leg+1)%route.size()
-			var here:=route[leg]
+	for w:Worker in workers.values():
+		if w.route.is_empty(): continue
+		w.stride+=minf(delta,0.15)
+		if w.stride>=STEP_TIME:
+			w.stride-=STEP_TIME
+			w.leg=(w.leg+1)%w.route.size()
+			var here:=w.route[w.leg]
 			for d:Vector2i in Garden.STEPS:
 				if garden.harvest(here+d,stamp):
 					save()
 					say("Gardener picked a %s  ·  +$%d" % [garden.species_name(here+d).to_lower(),garden.flower_value(here+d)/100])
 					break
-		var a:=route[leg]
-		var b:=route[(leg+1)%route.size()]
-		var t:=stride/STEP_TIME
+		var a:=w.route[w.leg]
+		var b:=w.route[(w.leg+1)%w.route.size()]
+		var t:=w.stride/STEP_TIME
 		var pt:=Vector2(a).lerp(Vector2(b),t)
-		walker.position=Vector3(pt.x,.066+.017*absf(sin(t*TAU)),pt.y)
-		if a!=b: walker.rotation.y=atan2(b.x-a.x,b.y-a.y)
+		w.model.position=Vector3(pt.x,.066+.017*absf(sin(t*TAU)),pt.y)
+		if a!=b: w.model.rotation.y=atan2(b.x-a.x,b.y-a.y)
 	if last_draw!=stamp:
 		update_hud()
 		last_draw=stamp
@@ -255,6 +323,9 @@ func update_hud() -> void:
 			"path":
 				title="Lay a path"
 				sub="Tap an empty grass tile to lay paving for $2."
+			"cottage":
+				title="Build a cottage"
+				sub="Choose grass beside the connected path. A new gardener moves in."
 			"pine":
 				title="Plant a pine"
 				sub="Choose open grass. Each pine adds $0.02 per second."
@@ -282,9 +353,13 @@ func update_hud() -> void:
 	elif not garden.pansies.is_empty() and garden.pines.is_empty():
 		title="Room for a pine"
 		sub="Plant a pine on open grass for $18 to increase idle earnings."
+	elif not garden.pines.is_empty() and not garden.ground.values().has("cottage"):
+		title="A home for another gardener"
+		sub="Build a $36 cottage beside a path to hire a second gardener."
 	var message:=toast if Time.get_ticks_msec()<toast_until else storage_error
 	hud.tools.pansy.visible=garden.pansy_unlocked()
 	hud.tools.pine.visible=not garden.pansies.is_empty()
+	hud.tools.cottage.visible=not garden.pines.is_empty()
 	hud.display(mode,garden.cents,garden.income_rate(),title,sub,garden.goal_ready and not garden.goal_claimed and mode=="",message)
 
 func reset_tool() -> void:

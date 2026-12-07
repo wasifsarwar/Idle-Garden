@@ -130,6 +130,18 @@ func run() -> void:
 	game.garden.cents=400
 	var shore:=Vector2i(0,2)
 	check(game.garden.buy("land",shore,stamp+11) and game.garden.move_item(grove_cell,shore) and game.garden.pines.has(shore) and game.garden.income_rate()==7,"moving a pine preserves idle income")
+	check(not rules.can_place("cottage",grove_cell),"starter garden cannot hire a second worker")
+	game.garden.cents=3600
+	check(game.garden.buy("cottage",grove_cell,stamp+11) and game.garden.cents==0,"build a cottage beside a connected path")
+	game.rebuild()
+	check(game.workers.size()==2 and not game.garden.can_place("pot",grove_cell),"both gardeners have room to work")
+	game.save()
+	root.remove_child(game)
+	game.free()
+	game=Island.new()
+	game.save_directory=args[0]
+	root.add_child(game)
+	check(game.workers.size()==2 and game.garden.ground.get(grove_cell)=="cottage","reopen a garden with two workers")
 	print("Garden checks: ",failures," failures")
 	root.remove_child(game)
 	game.free()

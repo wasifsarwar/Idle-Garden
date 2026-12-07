@@ -46,7 +46,7 @@ async function main() {
     await open();
     assert.equal(await page.title(), "Sprout Idle Garden");
     const version = await page.locator('meta[name="application-version"]').getAttribute("content");
-    assert.match(version,/^1\.\d+\.\d+$/);
+    assert.match(version,/^\d+\.\d+\.\d+$/);
     const packLoaded = await page.evaluate(() => performance.getEntriesByType("resource")
       .some(entry => /garden-[a-f0-9]{16}\.pck$/.test(new URL(entry.name).pathname)));
     assert.ok(packLoaded,"loaded the content-specific game pack");

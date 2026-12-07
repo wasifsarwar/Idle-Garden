@@ -31,6 +31,10 @@ func _draw() -> void:
 				draw_circle(petal,4.4,Color("#b0a6b7") if tool=="pot" else Color("#6b548b"),true,-1,true)
 				draw_circle(petal,3.5,Color("#fff7e8") if tool=="pot" else Color("#b28fca"),true,-1,true)
 			draw_circle(Vector2.ZERO,3.2,Color("#dda544"),true,-1,true)
+		"cottage":
+			draw_rect(Rect2(-7,-1,14,10),Color("#7a9dab"))
+			face([Vector2(-10,0),Vector2(0,-9),Vector2(10,0)],"d49976")
+			draw_rect(Rect2(-2,3,4,6),Color("#546978"))
 		"pine":
 			draw_rect(Rect2(-2,4,4,6),Color("#886d61"))
 			face([Vector2(0,-6),Vector2(9,5),Vector2(-9,5)],"478779")

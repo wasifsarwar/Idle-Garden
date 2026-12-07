@@ -21,6 +21,7 @@ var backup_text := TextEdit.new()
 var feedback: Label
 var tools := {}
 var header := HBoxContainer.new()
+var bar := GridContainer.new()
 var footer := VBoxContainer.new()
 var current_mode := ""
 var serif := SystemFont.new()
@@ -124,10 +125,10 @@ func _ready() -> void:
 	prompts.add_child(hint)
 	claim_button=button("Claim $10",func(): claim.emit(),true)
 	row.add_child(claim_button)
-	var bar:=HBoxContainer.new()
-	bar.add_theme_constant_override("separation",5)
+	bar.add_theme_constant_override("h_separation",5)
+	bar.add_theme_constant_override("v_separation",3)
 	footer.add_child(bar)
-	for spec in [["move","Move"],["land","Land $4"],["path","Path $2"],["pot","Daisy $8"],["pansy","Pansy $12"],["pine","Pine $18"]]:
+	for spec in [["move","Move"],["land","Land $4"],["path","Path $2"],["pot","Daisy $8"],["pansy","Pansy $12"],["pine","Pine $18"],["cottage","Home $36"]]:
 		var tool:String=spec[0]
 		var caption:String=spec[1]
 		var b:=button("",tool_selected.emit.bind(tool))
@@ -170,6 +171,10 @@ func layout() -> void:
 	header.position=Vector2(0,12)
 	header.size=Vector2(w,45)
 	frame.get_node("Save").position=Vector2(w-frame.get_node("Save").size.x,header.position.y+header.size.y+6)
+	var count:=0
+	for b:Button in tools.values():
+		if b.visible: count+=1
+	bar.columns=4 if count>6 else maxi(1,count)
 	footer.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
 	footer.size=Vector2(w,footer.get_combined_minimum_size().y)
 	footer.position.y=sz.y-15-footer.size.y

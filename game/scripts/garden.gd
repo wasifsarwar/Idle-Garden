@@ -3,14 +3,14 @@ extends RefCounted
 const HOME := Vector2i(-1, -1)
 const START_POT := Vector2i(2, 2)
 const STEPS := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
-const TERRESTRIAL := ["grass", "path", "home"]
+const TERRESTRIAL := ["grass", "path", "home", "cottage"]
 const BOUND := 3
 const BLOOM_SECONDS := 7
 const HARVEST_CENTS := 200
 const PANSY_SECONDS := 11
 const PANSY_CENTS := 500
 const REWARD := 1000
-const PRICES := {"land": 400, "pot": 800, "path": 200, "pansy": 1200, "pine": 1800}
+const PRICES := {"land": 400, "pot": 800, "path": 200, "pansy": 1200, "pine": 1800, "cottage": 3600}
 const MAX_AWAY := 8 * 3600
 const MAX_MONEY := 9000000000000
 
@@ -64,11 +64,11 @@ func harvest(cell: Vector2i, now: int) -> bool:
 	cents = mini(MAX_MONEY, cents + flower_value(cell))
 	return true
 
-func walk_route() -> Array[Vector2i]:
+func walk_route(home:Vector2i=HOME) -> Array[Vector2i]:
 	var route: Array[Vector2i] = []
 	var visited := {}
 	for delta: Vector2i in STEPS:
-		var door := HOME + delta
+		var door := home + delta
 		if ground.get(door) == "path":
 			_visit(door, visited, route)
 			break
@@ -92,6 +92,12 @@ func can_place(tool: String, cell: Vector2i) -> bool:
 		for d: Vector2i in STEPS:
 			if ground.has(cell + d):
 				return true
+		return false
+	if tool == "cottage":
+		if pines.is_empty() or ground.get(cell)!="grass" or movable(cell): return false
+		var paths:=walk_route()
+		for direction:Vector2i in STEPS:
+			if paths.has(cell+direction): return true
 		return false
 	if tool == "pine" and pansies.is_empty():
 		return false
@@ -141,6 +147,7 @@ func buy(tool: String, cell: Vector2i, now: int) -> bool:
 		"land": ground[cell] = "grass"
 		"path": ground[cell] = "path"
 		"pine": pines[cell] = true
+		"cottage": ground[cell] = "cottage"
 		"pot","pansy":
 			if tool == "pansy": pansies[cell] = true
 			pots[cell] = last_income + bloom_time(cell)
@@ -156,7 +163,7 @@ func encode() -> String:
 	var trees := []
 	for cell: Vector2i in pines:
 		trees.append([cell.x,cell.y])
-	return JSON.stringify({"version":3, "trees":trees, "cash":cents, "time":last_income,
+	return JSON.stringify({"version":4, "trees":trees, "cash":cents, "time":last_income,
 		"harvests":harvested, "goal_ready":goal_ready, "goal_claimed":goal_claimed,
 		"ground":tiles, "pots":flowers})
 
@@ -167,7 +174,7 @@ func decode(raw: String) -> bool:
 	if raw.length() > 24000:
 		return false
 	var data: Variant = JSON.parse_string(raw)
-	if not data is Dictionary or not _whole(data.get("version"),1,3):
+	if not data is Dictionary or not _whole(data.get("version"),1,4):
 		return false
 	if not _whole(data.get("cash"),0,MAX_MONEY) or not _whole(data.get("harvests"),0,MAX_MONEY):
 		return false
@@ -193,6 +200,7 @@ func decode(raw: String) -> bool:
 			if kind == "ground":
 				if tiles.has(cell) or not row[2] in TERRESTRIAL or (row[2]=="home") != (cell==HOME):
 					return false
+				if data.version<4 and row[2]=="cottage": return false
 				tiles[cell]=row[2]
 			else:
 				if flowers.has(cell) or tiles.get(cell)!="grass" or not _whole(row[2],0,32503680100):

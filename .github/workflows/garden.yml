@@ -40,13 +40,18 @@ jobs:
           godot --headless --path game --export-release Web ../web/index.html
           test -s web/index.wasm && test -s web/index.pck
           python3 tools/prepare_web.py web
-      - name: Play the opening and reopen the saved garden in Chrome
+      - name: Play the garden and verify account saves
+        env:
+          VERIFY_CLOUD: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[verify-cloud]') }}
         run: |
-          npm install --prefix "$RUNNER_TEMP/garden-qa" --no-audit --no-fund playwright@1.57.0
+          npm install --prefix "$RUNNER_TEMP/garden-qa" --no-audit --no-fund playwright@1.57.0 firebase@11.10.0 esbuild@0.25.12
+          export NODE_PATH="$RUNNER_TEMP/garden-qa/node_modules"
+          node tools/build-accounts.cjs web
           python3 -m http.server 8000 --bind 127.0.0.1 --directory web > "$RUNNER_TEMP/garden-http.log" 2>&1 &
           server=$!
           trap 'kill "$server"' EXIT
-          NODE_PATH="$RUNNER_TEMP/garden-qa/node_modules" node tools/browser-test.cjs
+          node tools/browser-test.cjs
+          if [[ "$VERIFY_CLOUD" == true ]]; then node tools/accounts-test.cjs; fi
       - uses: actions/upload-pages-artifact@v3
         with:
           path: web
@@ -75,7 +80,7 @@ jobs:
           git fetch --depth=1 origin gh-pages
           git checkout -q -b gh-pages FETCH_HEAD
           # Cached release pages can still start with their original content-addressed pack.
-          git rm -rq --ignore-unmatch -- . ':(exclude)garden-*.pck'
+          git rm -rq --ignore-unmatch -- . ':(exclude)garden-*.pck' ':(exclude)accounts-*.js'
           tar -xf ../artifact/artifact.tar
           touch .nojekyll
           git config user.name "github-actions[bot]"
@@ -86,3 +91,15 @@ jobs:
             git push origin HEAD:gh-pages
           fi
           gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds" --silent
+      - name: Verify cloud saves on the published game
+        if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[verify-cloud]')
+        run: |
+          set -euo pipefail
+          tar -xf artifact/artifact.tar ./index.html 2>/dev/null || tar -xf artifact/artifact.tar index.html
+          pack=$(grep -oE 'garden-[0-9a-f]{16}\.pck' index.html | head -1)
+          url="https://wasifsarwar.github.io/Idle-Garden/?build=$GITHUB_SHA"
+          timeout 10m bash -c 'until curl -fsSL "$1" | grep -F "$2" >/dev/null; do sleep 10; done' _ "$url" "$pack"
+          curl --fail --location --retry 3 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" -o "$RUNNER_TEMP/src.tgz"
+          tar -xzf "$RUNNER_TEMP/src.tgz" --strip-components=1
+          npm install --prefix "$RUNNER_TEMP/garden-qa" --no-audit --no-fund playwright@1.57.0 firebase@11.10.0
+          NODE_PATH="$RUNNER_TEMP/garden-qa/node_modules" node tools/accounts-test.cjs "$url"
