@@ -4,6 +4,8 @@
 
 Sprout Idle Garden is a single-player isometric garden built with Godot. Pick a ripe daisy, move its pot beside a sidewalk, and claim the first $10 reward. Your gardener walks along the sidewalks to the closest reachable bloom. Tap to harvest one flower or swipe to collect several.
 
+On opening, **Loading game files** shows measured file-byte progress. **Preparing your garden** covers engine initialization, saved-data loading and the first rendered frame without a made-up percentage. The loading screen stays until the garden has drawn, including on cached visits.
+
 ## New in v3
 
 - At garden level 3, open **Ground → Bridge** and tap water beside the island to lay a wooden bridge for $6 a tile. Like Land, Bridge stays selected until you tap **Done**.
@@ -57,7 +59,7 @@ Open `game/project.godot` in Godot 4.7.2, or run these commands from the reposit
 ```sh
 python3 tools/check-game.py
 python3 tools/test_web_export.py
-node --test cloud/*.test.mjs tools/test-runtime-loader.cjs
+node --test cloud/*.test.mjs tools/test-runtime-loader.cjs tools/test-postcard-share.cjs tools/test-startup.cjs
 mkdir -p web
 godot --headless --path game --export-release Web ../web/index.html
 python3 tools/prepare_web.py web

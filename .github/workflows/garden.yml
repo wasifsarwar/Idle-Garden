@@ -45,7 +45,7 @@ jobs:
           godot --headless --path game --export-release Web ../web/index.html
           test -s web/index.wasm && test -s web/index.pck
           python3 tools/prepare_web.py web
-          GARDEN_RUNTIME_EXPORT=web node --test tools/test-runtime-loader.cjs tools/test-postcard-share.cjs
+          GARDEN_RUNTIME_EXPORT=web node --test tools/test-runtime-loader.cjs tools/test-postcard-share.cjs tools/test-startup.cjs
       - name: Bundle account client
         id: bundle_accounts
         run: |

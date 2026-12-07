@@ -131,6 +131,13 @@ func _ready() -> void:
 	rebuild()
 	save()
 	update_hud()
+	if OS.has_feature("web"):
+		RenderingServer.frame_post_draw.connect(_finish_web_loading, CONNECT_ONE_SHOT)
+
+func _finish_web_loading() -> void:
+	var loading := JavaScriptBridge.get_interface("SproutLoading")
+	if loading:
+		loading.ready()
 
 func open_account() -> void:
 	if web_accounts:
