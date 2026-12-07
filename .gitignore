@@ -3,3 +3,4 @@ game/.godot/
 web/
 *.zip
 __pycache__/
+/.local-ci/

@@ -6,8 +6,7 @@ bench="$RUNNER_TEMP/bench"
 export NODE_PATH="$bench/node_modules"
 
 mkdir -p served/baseline served/candidate
-curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" \
-  "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/tarball/$BASELINE_SITE" | tar -xz --strip-components=1 -C served/baseline
+bash tools/ci/fetch-baseline.sh "$BASELINE_SITE" served/baseline
 tar -xf artifact/artifact.tar -C served/candidate
 npm install --prefix "$bench" --no-audit --no-fund "playwright@$PLAYWRIGHT_VERSION"
 if [[ "$suite" == startup ]]; then

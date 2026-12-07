@@ -60,6 +60,20 @@ python3 -m http.server 8000 --directory web
 
 Open `http://localhost:8000`. For an offline, local-save desktop copy, run `python3 tools/standalone.py web Sprout-Idle-Garden.html`.
 
+## Pre-push tests
+
+From the repository root, run `ruby tools/preflight.rb` for the full local release suite. The runner reads the workflow’s pinned versions and scenario matrix, copies your current source into a temporary directory, and executes the same named shell steps as GitHub Actions. A missing prerequisite or failed check returns a nonzero exit code.
+
+| Command | Coverage |
+| --- | --- |
+| `ruby tools/preflight.rb quick` | Packaging, cloud unit tests, native Godot suites, a clean web export, and the actual exported engine’s cold and cached loads. |
+| `ruby tools/preflight.rb accounts/email` | Quick checks plus the bundled game in Chrome, Firebase Auth and Firestore emulators, email-link handoff, and offline conflict resolution. |
+| `ruby tools/preflight.rb full` | Quick checks, real wallet rules, all three garden and three account scenarios, and the Chrome and WebKit benchmarks. |
+
+Run `ruby tools/preflight.rb --help` for individual scenarios. Each scenario gets the same fixture and test command as its hosted job. Local scenarios run in sequence so they can reuse the fixed emulator ports and give each benchmark the machine to itself.
+
+On macOS, use Ruby, Python 3, Node.js with npm, and Godot 4.7.2 with its web export templates. Set `GODOT` to the editor executable if it’s outside your PATH or Applications folder. The browser and emulator tests also use Chrome and a JDK (Actions uses Java 21). The first full run downloads npm tools, the emulator and WebKit, and public benchmark fixtures. Run it in a terminal that can listen on localhost. The account and wallet checks use the demo Firebase project. Publishing to Pages and verifying the live site remain hosted steps.
+
 ## Release checks
 
 Every push to `main` builds the Pages export once. Native tests run alongside the export. Once the artifact is ready, separate runners play it and measure it.

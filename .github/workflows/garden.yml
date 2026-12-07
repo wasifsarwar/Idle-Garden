@@ -38,6 +38,7 @@ jobs:
           version: ${{ env.GODOT_VERSION }}
           web: 'true'
       - name: Export game and check engine transports
+        id: export_game
         run: |
           godot --headless --path game --import
           mkdir -p web
@@ -46,6 +47,7 @@ jobs:
           python3 tools/prepare_web.py web
           GARDEN_RUNTIME_EXPORT=web node --test tools/test-runtime-loader.cjs
       - name: Bundle account client
+        id: bundle_accounts
         run: |
           npm install --prefix "$RUNNER_TEMP/garden-build" --no-audit --no-fund "firebase@$FIREBASE_VERSION" esbuild@0.25.12
           NODE_PATH="$RUNNER_TEMP/garden-build/node_modules" node tools/build-accounts.cjs web
@@ -55,6 +57,7 @@ jobs:
           path: ${{ runner.temp }}/baseline-board/baseline.json
           key: garden-profile-board-${{ env.BASELINE_GAME }}-${{ env.GODOT_VERSION }}-${{ hashFiles('tools/profile-layout.gd', 'tools/ci/prepare-profile.sh') }}
       - name: Generate mobile controls and profiling boards
+        id: fixtures
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash tools/ci/prepare-profile.sh
@@ -76,8 +79,10 @@ jobs:
       - uses: ./.github/actions/setup-godot
         with:
           version: ${{ env.GODOT_VERSION }}
-      - run: python3 tools/test_web_export.py
-      - run: python3 tools/check-game.py --jobs 2
+      - id: packaging
+        run: python3 tools/test_web_export.py
+      - id: native_suites
+        run: python3 tools/check-game.py --jobs 2
 
   emulator:
     name: Prepare Firestore emulator cache
@@ -102,7 +107,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - *source
-      - run: node --test cloud/*.test.mjs
+      - id: cloud_suites
+        run: node --test cloud/*.test.mjs
       - &java
         uses: actions/setup-java@v4
         with:
@@ -120,6 +126,7 @@ jobs:
           path: ~/.cache/sprout-qa-npm
           key: firebase-qa-npm-${{ runner.os }}-${{ env.FIREBASE_VERSION }}-${{ env.FIREBASE_TOOLS_VERSION }}
       - name: Verify wallet rules on new and migrated gardens
+        id: wallet_rules
         run: |
           npm install --prefix "$RUNNER_TEMP/wallet" --cache "$HOME/.cache/sprout-qa-npm" --prefer-offline --no-audit --no-fund "firebase@$FIREBASE_VERSION" "firebase-tools@$FIREBASE_TOOLS_VERSION"
           export NODE_PATH="$RUNNER_TEMP/wallet/node_modules"
@@ -147,6 +154,7 @@ jobs:
           name: github-pages
           path: artifact
       - name: Play the exported game
+        id: play_garden
         env:
           SCENARIO: ${{ matrix.scenario }}
         run: bash tools/ci/playtest.sh garden "$SCENARIO"
@@ -170,6 +178,7 @@ jobs:
         uses: actions/cache/restore@v4
         with: *firebase_packages
       - name: Exercise account saves in an isolated emulator
+        id: play_accounts
         env:
           SCENARIO: ${{ matrix.scenario }}
         run: bash tools/ci/playtest.sh accounts "$SCENARIO"
@@ -197,6 +206,7 @@ jobs:
           path: ~/Library/Caches/ms-playwright
           key: webkit-${{ matrix.os }}-${{ runner.arch }}-${{ env.PLAYWRIGHT_VERSION }}
       - name: Compare baseline and candidate in isolation
+        id: measure_browser
         env:
           SUITE: ${{ matrix.suite }}
           GH_TOKEN: ${{ github.token }}
