@@ -3,6 +3,7 @@ import {
   linkWithPopup, reauthenticateWithCredential, sendSignInLinkToEmail,
   signInWithEmailAndPassword, signInWithEmailLink, signInWithPopup
 } from "firebase/auth";
+import {createEmailLinkRequests} from "./email-link-requests.js";
 
 const authMessages = {
   "auth/quota-exceeded":"Today's email-link limit has been reached. Continue with Google or keep playing as a guest.",
@@ -27,6 +28,7 @@ const authMessages = {
 
 export function createAccountProviders({auth, dialog, element, returnURL, emailCacheKey, setNotice, render}) {
   const authLink = isSignInWithEmailLink(auth, location.href) ? location.href : null;
+  const requests = createEmailLinkRequests(emailCacheKey);
   const google = new GoogleAuthProvider();
   google.setCustomParameters({prompt: "select_account"});
 
@@ -40,21 +42,6 @@ export function createAccountProviders({auth, dialog, element, returnURL, emailC
 
   function hasProvider(id) {
     return auth.currentUser?.providerData.some(provider => provider.providerId === id);
-  }
-
-  function storedRequest() {
-    try {
-      return JSON.parse(localStorage.getItem(emailCacheKey)) || {};
-    } catch {
-      return {};
-    }
-  }
-
-  function storeRequest(request) {
-    try {
-      if (request) localStorage.setItem(emailCacheKey, JSON.stringify(request));
-      else localStorage.removeItem(emailCacheKey);
-    } catch { /* The player can still enter the email when the link opens. */ }
   }
 
   async function authenticate(action) {
@@ -114,13 +101,12 @@ export function createAccountProviders({auth, dialog, element, returnURL, emailC
   }
 
   async function requestLink(email) {
-    if (Date.now() - (storedRequest().sent || 0) < 60_000) {
-      setNotice("A link was sent recently. Check your inbox or try again in one minute.");
-      return;
-    }
-    await sendSignInLinkToEmail(auth, email, {url: returnURL.href, handleCodeInApp: true});
-    storeRequest({email, sent: Date.now(), uid: auth.currentUser?.uid || ""});
-    setNotice("Check your inbox for your garden sign-in link.");
+    const sent = await requests.send(email, auth.currentUser?.uid || "", () =>
+      sendSignInLinkToEmail(auth, email, {url: returnURL.href, handleCodeInApp: true})
+    );
+    setNotice(sent
+      ? "Check your inbox for your garden sign-in link."
+      : "A link was sent recently. Check your inbox or try again in one minute.");
   }
 
   function endLink(completed) {
@@ -139,7 +125,7 @@ export function createAccountProviders({auth, dialog, element, returnURL, emailC
       setNotice("This browser is signed in to another garden. Open the link in a signed-out browser or sign out of that garden first.");
       return;
     }
-    const request = storedRequest();
+    const request = requests.read();
     if (request.uid && request.email?.toLowerCase() === address && existing && existing.uid !== request.uid) {
       setNotice("Open this link in the garden that requested it.");
       return;
@@ -153,7 +139,7 @@ export function createAccountProviders({auth, dialog, element, returnURL, emailC
     } else {
       result = await signInWithEmailLink(auth, email, authLink);
     }
-    storeRequest(null);
+    if (request.email?.toLowerCase() === address) requests.clear(request);
     await linkStagedGoogle(result.user);
     setNotice("");
     endLink(true);
@@ -180,7 +166,7 @@ export function createAccountProviders({auth, dialog, element, returnURL, emailC
     dialog.showModal();
     setNotice("Confirm the address this sign-in link was sent to.");
     render();
-    const saved = storedRequest();
+    const saved = requests.read();
     if (saved.email && Date.now() - saved.sent < 24 * 60 * 60 * 1000) {
       element("confirm-email").value = saved.email;
       void authenticate(() => completeLink(saved.email));

@@ -76,6 +76,7 @@ async function askForEmailLink(page,owner) {
   const before=new Set((await inbox()).map(code=>code.oobCode));
   await page.getByLabel("Email",{exact:true}).fill(owner.email);
   await page.locator("#account-send").click();
+  await page.locator("#account-status").filter({hasText: "Check your inbox for your garden sign-in link."}).waitFor();
   const result=await until(inbox,rows=>rows.some(m=>m.email===owner.email && !before.has(m.oobCode)),"emulated sign-in email");
   return result.find(m=>m.email===owner.email && !before.has(m.oobCode)).oobLink;
 }
@@ -164,6 +165,25 @@ async function matureProviderMigration(browser,account) {
   await mailDevice.close();
   console.log("Mature V2 cloud island and $300 opening migrated. Both providers restored its moved house, upgraded pansy, painted lawn, expanded shore and uncapped legacy balance.");
 }
+async function waitForEmailHandoff(callback) {
+  try {
+    await callback.locator("#message").filter({hasText: "Signed in. Return to the tab"}).waitFor({timeout: 25000});
+  } catch (error) {
+    // The URL query contains a one-time credential. Only report the route and UI state.
+    const state = await callback.evaluate(async () => {
+      const locks = await navigator.locks?.query();
+      return {
+        route: location.origin + location.pathname,
+        splash: document.querySelector("#message")?.textContent,
+        confirmOpen: Boolean(document.querySelector("#account-dialog[open] #account-confirm:not([hidden])")),
+        notice: document.querySelector("#account-status")?.textContent,
+        gardenLocked: locks?.held.some(lock => lock.name === "sprout-isle-active-v1")
+      };
+    });
+    throw new Error("Email sign-in did not return to the active garden: " + JSON.stringify(state), {cause: error});
+  }
+}
+
 // Complete one email link in the active browser, reject its replay, then sign in on a new device.
 async function signInWithEmailLinks(browser, owner, second) {
   const uid = owner.auth.currentUser.uid;
@@ -171,7 +191,7 @@ async function signInWithEmailLinks(browser, owner, second) {
   // Open the actual emulator action handler. The original tab still holds the single-tab game lock.
   const callback=await second.ctx.newPage();
   await callback.goto(link);
-  await callback.getByText("Signed in. Return to the tab",{exact:false}).waitFor({timeout:25000});
+  await waitForEmailHandoff(callback);
   await second.page.locator("#account-member").waitFor({timeout:18000});
   assert((await readGarden(second.page,uid)).harvests>=2);
   await callback.close();
@@ -235,10 +255,13 @@ async function main() {
     assert.equal((await until(()=>readGarden(first.page,user.uid),g=>g?.harvests===1,"first account garden")).harvests,1);
     console.log("The new account opened with its guest layout and saved it in Firestore.");
     const stranger=(await createUserWithEmailAndPassword(other.auth,other.email,other.password)).user;
+    assert.notEqual(stranger.uid, user.uid, "Owner and stranger have distinct accounts");
+    assert.equal(other.auth.currentUser?.uid, stranger.uid);
     assert.equal((await getDoc(doc(other.db,"gardens",stranger.uid))).exists(),false);
     const foreign=doc(other.db,"gardens",user.uid);
     await assert.rejects(getDoc(foreign),e=>e.code==="permission-denied");
     await assert.rejects(setDoc(foreign,{...checkpoint,revision:checkpoint.revision+1,mutation:randomUUID(),updatedAt:serverTimestamp()}),e=>e.code==="permission-denied");
+    console.log("Account isolation passed. Firestore denied the stranger both read and write access.");
     if(emulator) {
       await googleLogin(first.page,owner,{link:true});
       await user.reload();
