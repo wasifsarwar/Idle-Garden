@@ -5,11 +5,30 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+env:
+  FIRESTORE_CACHE_KEY: linux-firebase-tools-14.22.0-firestore-1.19.8
 concurrency:
   group: garden-pages
   cancel-in-progress: true
 jobs:
+  emulator:
+    name: Prepare Firestore emulator cache
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Restore the pinned emulator
+        id: jars
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/firebase/emulators
+          key: ${{ env.FIRESTORE_CACHE_KEY }}
+      - name: Download on a cold cache
+        if: steps.jars.outputs.cache-hit != 'true'
+        run: npm exec --yes --package=firebase-tools@14.22.0 -- firebase setup:emulators:firestore
+      - name: Verify the emulator before sharing it with both test jobs
+        run: test -s "$HOME/.cache/firebase/emulators/cloud-firestore-emulator-v1.19.8.jar"
   wallet:
+    needs: emulator
     timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
@@ -20,10 +39,10 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         with:
           path: ~/.cache/firebase/emulators
-          key: garden-firestore-emulator-1.19.8
+          key: ${{ env.FIRESTORE_CACHE_KEY }}
       - name: Check new and migrated wallets in Firestore
         run: |
           set -euo pipefail
@@ -88,7 +107,7 @@ jobs:
         with:
           path: web
   playtest:
-    needs: build
+    needs: [build, emulator]
     timeout-minutes: 20
     runs-on: ubuntu-latest
     strategy:
@@ -112,6 +131,12 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+      - name: Restore the shared Firestore emulator
+        if: matrix.suite == 'accounts'
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/firebase/emulators
+          key: ${{ env.FIRESTORE_CACHE_KEY }}
       - name: Test the exported game
         env:
           SUITE: ${{ matrix.suite }}
