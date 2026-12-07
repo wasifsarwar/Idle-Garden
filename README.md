@@ -20,6 +20,8 @@ On opening, **Loading game files** shows measured file-byte progress. **Preparin
 
 ## Redecorating your island
 
+Catalog buttons expand to keep wrapped item names, prices, and unlock hints inside their borders on narrow screens.
+
 - Open **Ground → Land**, then tap water beside the island or a bridge. Land stays selected until you tap **Done** or pick another tool. Expand in any direction within a 13×13 island. From garden level 3, **Ground → Bridge** crosses water the same way.
 - Long-press a pot and drag it to another grass tile. Dropping it somewhere invalid puts it back. You can also use **Edit → Move**. Houses, pines and decorations can move, too.
 - Open **Ground** for grass colors and paving finishes. Tap a tile to paint it, or drag to preview several tiles and release to buy the finishes. Painting under a pot preserves its upgrades and bloom time.

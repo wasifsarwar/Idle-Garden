@@ -86,17 +86,25 @@ func _add_item(grid: GridContainer, key: String, hud) -> void:
 	var row := HBoxContainer.new()
 	item.add_child(row)
 	row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	row.offset_left = 7
-	row.offset_right = -4
+	row.offset_left = _normal_style.content_margin_left
+	row.offset_right = -_normal_style.content_margin_right
+	row.offset_top = _normal_style.content_margin_top
+	row.offset_bottom = -_normal_style.content_margin_bottom
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var icon := ToolIcon.new()
 	icon.tool = key
 	row.add_child(icon)
 	var caption: Label = hud.wrap_label(CAPTIONS.get(key,key),12)
 	caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	caption.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	row.add_child(caption)
+	row.minimum_size_changed.connect(_fit_item_height.bind(item,row))
 	item_buttons[key] = item
 	item_labels[key] = caption
+
+func _fit_item_height(item: Button, row: HBoxContainer) -> void:
+	# Button does not inherit the minimum size of its custom child content.
+	item.custom_minimum_size.y = maxf(49,row.get_combined_minimum_size().y+_normal_style.get_minimum_size().y)
 
 func _add_categories(footer: VBoxContainer, hud) -> void:
 	var bar := GridContainer.new()
