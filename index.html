@@ -1,6 +1,9 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta property="og:title" content="Sprout Idle Garden">
+<meta name="description" content="Grow flowers, plant pines, and build a little island garden. Your garden saves as you play.">
+<meta name="application-version" content="1.3.1">
 <meta name="theme-color" content="#afe4ec"><link rel="icon" href="index.icon.png"><meta name="application-name" content="Sprout Idle Garden"><title>Sprout Idle Garden</title>
 <style>
 *{box-sizing:border-box}html,body,canvas{width:100%;height:100%;margin:0;display:block}body{background:#afe4ec;color:#294737}canvas{outline:0;touch-action:none}#splash{position:fixed;inset:0;display:grid;place-content:center;text-align:center;background:#afe4ec;padding:2rem}h1{font:normal clamp(40px,8vw,70px) Georgia,serif;margin:0 0 14px}p{font:16px system-ui;margin:0}
@@ -12,7 +15,7 @@
 const canvas = document.querySelector("canvas");
 const splash = document.querySelector("#splash");
 const message = document.querySelector("#message");
-const config = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":true,"fileSizes":{"index.pck":46888,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const config = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":true,"fileSizes":{"index.pck":46936,"index.wasm":39514754,"garden-b6d62ff6d989e64a.pck":46936},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4,"mainPack":"garden-b6d62ff6d989e64a.pck"};
 async function play() {
   const engine = new Engine(config);
   await engine.startGame({canvas, onProgress(loaded, total) {
