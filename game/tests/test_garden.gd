@@ -113,6 +113,23 @@ func run() -> void:
 	check(game.garden.harvested==n+3,"one swipe collects all three flowers between the endpoints")
 	game.sweep(end,start)
 	check(game.garden.harvested==n+3,"return swipe does not pay twice")
+	var grove_cell:=Vector2i(0,-1)
+	check(not rules.can_place("pine",grove_cell),"unlock pines by planting a pansy")
+	game.garden.cents=1800
+	check(game.garden.buy("pine",grove_cell,stamp+11) and game.garden.income_rate()==7,"pine increases garden income")
+	check(not game.garden.can_place("path",grove_cell) and not game.garden.can_place("pot",grove_cell),"pine reserves the tile")
+	var grove:=Garden.new()
+	check(grove.decode(game.garden.encode()) and grove.pines.has(grove_cell),"restore a mixed garden with pines")
+	var v2:Dictionary=JSON.parse_string(grove.encode())
+	v2.version=2
+	v2.erase("trees")
+	check(grove.decode(JSON.stringify(v2)) and grove.pines.is_empty() and not grove.pansies.is_empty(),"V1.2 migration preserves the flower species")
+	var bad:Dictionary=JSON.parse_string(game.garden.encode())
+	bad.trees=[[empty.x,empty.y]]
+	check(not grove.decode(JSON.stringify(bad)),"reject a pine overlapping a flower")
+	game.garden.cents=400
+	var shore:=Vector2i(0,2)
+	check(game.garden.buy("land",shore,stamp+11) and game.garden.move_item(grove_cell,shore) and game.garden.pines.has(shore) and game.garden.income_rate()==7,"moving a pine preserves idle income")
 	print("Garden checks: ",failures," failures")
 	root.remove_child(game)
 	game.free()

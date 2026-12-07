@@ -10,13 +10,14 @@ const HARVEST_CENTS := 200
 const PANSY_SECONDS := 11
 const PANSY_CENTS := 500
 const REWARD := 1000
-const PRICES := {"land": 400, "pot": 800, "path": 200, "pansy": 1200}
+const PRICES := {"land": 400, "pot": 800, "path": 200, "pansy": 1200, "pine": 1800}
 const MAX_AWAY := 8 * 3600
 const MAX_MONEY := 9000000000000
 
 var ground: Dictionary = {}
 var pots: Dictionary = {}
 var pansies: Dictionary = {}
+var pines: Dictionary = {}
 var cents := 0
 var last_income := 0
 var harvested := 0
@@ -29,10 +30,11 @@ func start(now: int) -> void:
 		Vector2i(1,1): "grass", START_POT: "grass"}
 	pots = {START_POT: now + 3}
 	pansies.clear()
+	pines.clear()
 	last_income = now
 
 func income_rate() -> int:
-	return pots.size() + 2 * pansies.size() if harvested > 0 else 0
+	return pots.size() + 2 * pansies.size() + 2 * pines.size() if harvested > 0 else 0
 
 func pansy_unlocked() -> bool:
 	return goal_claimed and pots.size() >= 2
@@ -91,9 +93,22 @@ func can_place(tool: String, cell: Vector2i) -> bool:
 			if ground.has(cell + d):
 				return true
 		return false
+	if tool == "pine" and pansies.is_empty():
+		return false
 	if tool == "pansy" and not pansy_unlocked():
 		return false
-	return tool in ["move","path","pot","pansy"] and ground.get(cell) == "grass" and not pots.has(cell)
+	return tool in ["move","path","pot","pansy","pine"] and ground.get(cell) == "grass" and not pots.has(cell) and not pines.has(cell)
+
+func movable(cell: Vector2i) -> bool:
+	return pots.has(cell) or pines.has(cell)
+
+func move_item(from: Vector2i, to: Vector2i) -> bool:
+	if pines.has(from):
+		if not can_place("move", to): return false
+		pines.erase(from)
+		pines[to]=true
+		return true
+	return move_pot(from,to)
 
 func move_pot(from: Vector2i, to: Vector2i) -> bool:
 	if not pots.has(from) or not can_place("move", to):
@@ -125,6 +140,7 @@ func buy(tool: String, cell: Vector2i, now: int) -> bool:
 	match tool:
 		"land": ground[cell] = "grass"
 		"path": ground[cell] = "path"
+		"pine": pines[cell] = true
 		"pot","pansy":
 			if tool == "pansy": pansies[cell] = true
 			pots[cell] = last_income + bloom_time(cell)
@@ -137,7 +153,10 @@ func encode() -> String:
 	var flowers := []
 	for cell: Vector2i in pots:
 		flowers.append([cell.x, cell.y, pots[cell], "pansy" if pansies.has(cell) else "daisy"])
-	return JSON.stringify({"version":2, "cash":cents, "time":last_income,
+	var trees := []
+	for cell: Vector2i in pines:
+		trees.append([cell.x,cell.y])
+	return JSON.stringify({"version":3, "trees":trees, "cash":cents, "time":last_income,
 		"harvests":harvested, "goal_ready":goal_ready, "goal_claimed":goal_claimed,
 		"ground":tiles, "pots":flowers})
 
@@ -148,7 +167,7 @@ func decode(raw: String) -> bool:
 	if raw.length() > 24000:
 		return false
 	var data: Variant = JSON.parse_string(raw)
-	if not data is Dictionary or not _whole(data.get("version"),1,2):
+	if not data is Dictionary or not _whole(data.get("version"),1,3):
 		return false
 	if not _whole(data.get("cash"),0,MAX_MONEY) or not _whole(data.get("harvests"),0,MAX_MONEY):
 		return false
@@ -161,12 +180,13 @@ func decode(raw: String) -> bool:
 	var tiles := {}
 	var flowers := {}
 	var purple := {}
+	var trees := {}
 	for kind in ["ground","pots"]:
 		var rows: Variant = data.get(kind)
 		if not rows is Array or rows.is_empty() or rows.size() > (2*BOUND+1)**2:
 			return false
 		for row in rows:
-			var fields := 4 if kind=="pots" and data.version==2 else 3
+			var fields := 4 if kind=="pots" and data.version>=2 else 3
 			if not row is Array or row.size()!=fields or not _whole(row[0],-BOUND,BOUND) or not _whole(row[1],-BOUND,BOUND):
 				return false
 			var cell := Vector2i(int(row[0]),int(row[1]))
@@ -183,9 +203,19 @@ func decode(raw: String) -> bool:
 				flowers[cell]=int(row[2])
 	if tiles.get(HOME)!="home" or tiles.get(Vector2i(-1,0))!="path":
 		return false
+	if data.version>=3:
+		var tree_rows: Variant=data.get("trees")
+		if not tree_rows is Array or tree_rows.size()>tiles.size(): return false
+		for row in tree_rows:
+			if not row is Array or row.size()!=2: return false
+			if not _whole(row[0],-BOUND,BOUND) or not _whole(row[1],-BOUND,BOUND): return false
+			var cell:=Vector2i(int(row[0]),int(row[1]))
+			if tiles.get(cell)!="grass" or flowers.has(cell) or trees.has(cell): return false
+			trees[cell]=true
 	ground=tiles
 	pots=flowers
 	pansies=purple
+	pines=trees
 	cents=int(data.cash)
 	last_income=int(data.time)
 	harvested=int(data.harvests)

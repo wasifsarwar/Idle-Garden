@@ -167,6 +167,8 @@ func rebuild() -> void:
 	for cell:Vector2i in garden.ground:
 		art.tile(board,cell,garden.ground[cell])
 	art.cottage(board)
+	for cell:Vector2i in garden.pines:
+		art.pine(board,cell)
 	for cell:Vector2i in garden.pots:
 		plants[cell]=art.planter(board,cell,garden.pansies.has(cell))
 	var previous:=walker.position
@@ -189,7 +191,7 @@ func refresh_marks() -> void:
 	for x in range(-Garden.BOUND,Garden.BOUND+1):
 		for z in range(-Garden.BOUND,Garden.BOUND+1):
 			var cell:=Vector2i(x,z)
-			var ok:bool=garden.pots.has(cell) if mode=="move" else garden.can_place(tool,cell)
+			var ok:bool=garden.movable(cell) if mode=="move" else garden.can_place(tool,cell)
 			if not ok or mode=="": continue
 			var y:=-.345 if tool=="land" else .055
 			var marker:=art.group(marks,Vector3(x,y,z))
@@ -203,7 +205,7 @@ func _process(delta:float) -> void:
 	var stamp:=now()
 	var earned:=garden.settle(stamp)
 	if earned>0 and stamp-last_write>=10: save()
-	if pressed and not dragging and not sweeping and mode=="" and garden.pots.has(down_cell) and Time.get_ticks_msec()-down_ms>400:
+	if pressed and not dragging and not sweeping and mode=="" and garden.movable(down_cell) and Time.get_ticks_msec()-down_ms>400:
 		begin_move(down_cell)
 		dragging=true
 	for cell:Vector2i in plants:
@@ -242,17 +244,20 @@ func update_hud() -> void:
 	if mode!="":
 		match mode:
 			"move":
-				title="Choose a pot"
-				sub="Tap the pot you want to move."
+				title="Choose what to move"
+				sub="Tap a flowerpot or pine."
 			"drop":
-				title="Move the pot"
-				sub="Tap a marked grass tile. A spot beside the path lets the gardener reach it."
+				title="Move the pine" if garden.pines.has(picked) else "Move the pot"
+				sub="Tap a marked grass tile."
 			"land":
 				title="Extend the shore"
 				sub="Tap a marked water tile to add land for $4."
 			"path":
 				title="Lay a path"
 				sub="Tap an empty grass tile to lay paving for $2."
+			"pine":
+				title="Plant a pine"
+				sub="Choose open grass. Each pine adds $0.02 per second."
 			"pansy":
 				title="Plant a pansy"
 				sub="Choose open grass. A purple pansy sells for $5."
@@ -274,8 +279,12 @@ func update_hud() -> void:
 	elif garden.pansy_unlocked() and garden.pansies.is_empty():
 		title="Your first pansy"
 		sub="Save $12 to plant a pansy. Swipe across open blooms to harvest a row."
+	elif not garden.pansies.is_empty() and garden.pines.is_empty():
+		title="Room for a pine"
+		sub="Plant a pine on open grass for $18 to increase idle earnings."
 	var message:=toast if Time.get_ticks_msec()<toast_until else storage_error
 	hud.tools.pansy.visible=garden.pansy_unlocked()
+	hud.tools.pine.visible=not garden.pansies.is_empty()
 	hud.display(mode,garden.cents,garden.income_rate(),title,sub,garden.goal_ready and not garden.goal_claimed and mode=="",message)
 
 func reset_tool() -> void:
@@ -308,8 +317,10 @@ func pick_cell(at:Vector2, include_plants:bool) -> Vector2i:
 	if include_plants:
 		var closest:=MISSING
 		var best:=INF
-		for cell:Vector2i in plants:
-			var top:=camera.unproject_position(Vector3(cell.x,.68,cell.y))
+		for cell:Vector2i in garden.ground:
+			if not garden.movable(cell): continue
+			var height:=1.04 if garden.pines.has(cell) else .68
+			var top:=camera.unproject_position(Vector3(cell.x,height,cell.y))
 			var base:=camera.unproject_position(Vector3(cell.x,.12,cell.y))
 			var p:=Geometry2D.get_closest_point_to_segment(at,base,top)
 			var radius:=maxf(13,camera.unproject_position(Vector3(cell.x+.32,.12,cell.y)).distance_to(base))
@@ -324,13 +335,13 @@ func pick_cell(at:Vector2, include_plants:bool) -> Vector2i:
 
 func interact(cell:Vector2i) -> void:
 	if mode=="drop":
-		if garden.move_pot(picked,cell):
+		if garden.move_item(picked,cell):
 			reset_tool()
 			rebuild()
 			save()
 		else: say("Choose an empty marked grass tile")
 	elif mode=="move":
-		if garden.pots.has(cell): begin_move(cell)
+		if garden.movable(cell): begin_move(cell)
 	elif mode!="":
 		if garden.buy(mode,cell,now()):
 			reset_tool()
@@ -341,6 +352,8 @@ func interact(cell:Vector2i) -> void:
 	elif garden.harvest(cell,now()):
 		say("+$%d  ·  %s picked" % [garden.flower_value(cell)/100,garden.species_name(cell)])
 		save()
+	elif garden.pines.has(cell):
+		say("Pine  ·  +$0.02 / sec")
 	elif garden.pots.has(cell):
 		say("%s growing  ·  %ds" % [garden.species_name(cell), maxi(0,int(garden.pots[cell])-now())])
 	update_hud()
@@ -378,7 +391,7 @@ func _unhandled_input(event:InputEvent) -> void:
 		if not pressed or dragging or mode!="": return
 		if event is InputEventScreenDrag and event.index!=pointer: return
 		if sweeping or event.position.distance_to(down_at)>9:
-			if not sweeping and garden.pots.has(down_cell) and Time.get_ticks_msec()-down_ms>=300:
+			if not sweeping and garden.movable(down_cell) and Time.get_ticks_msec()-down_ms>=300:
 				begin_move(down_cell)
 				dragging=true
 			else:

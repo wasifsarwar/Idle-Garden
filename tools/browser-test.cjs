@@ -78,14 +78,16 @@ async function main() {
     const after = await waitForSave(s=>s.pots.length===2,"reopened island");
     assert.deepEqual(after.ground,before.ground);
     assert.ok(after.goal_claimed && after.cash>=before.cash);
-    // Earn the new seed price using the public touch controls.
-    for (let attempt = 0; attempt < 36; attempt++) {
-      if ((await snapshot()).cash >= 1200) break;
-      await page.touchscreen.tap(220,390);
-      await page.touchscreen.tap(276,420);
-      await page.waitForTimeout(1000);
+    async function earn(price, flowers) {
+      for (let attempt = 0; attempt < 45; attempt++) {
+        if ((await snapshot()).cash >= price) return;
+        for (const [x,y] of flowers) await page.touchscreen.tap(x,y);
+        await page.waitForTimeout(1000);
+      }
+      throw new Error("Could not earn " + price + " cents with the visible flowers");
     }
-    await waitForSave(s=>s.cash>=1200,"enough earnings for a pansy");
+    const daisies = [[220,390],[276,420]];
+    await earn(1200,daisies);
     await page.touchscreen.tap(368,716);
     await page.touchscreen.tap(165,389);
     await waitForSave(s=>s.pots.some(p=>p[3]==="pansy"),"plant first pansy");
@@ -93,7 +95,16 @@ async function main() {
     page = await context.newPage();
     await open();
     await waitForSave(s=>s.pots.length===3 && s.pots.some(p=>p[3]==="pansy"),"saved pansy garden");
-    console.log("Phone playtest passed: daisy, move, reward, land, second bed, pansy unlock and saved flowers.");
+    await earn(1800,[...daisies,[165,359]]);
+    await page.touchscreen.tap(375,718);
+    await page.touchscreen.tap(255,314);
+    const grove = await waitForSave(s=>s.trees.length===1,"plant first pine");
+    await page.close();
+    page = await context.newPage();
+    await open();
+    const restored = await waitForSave(s=>s.trees.length===1 && s.pots.length===3,"reopen the grove");
+    assert.deepEqual(restored.trees,grove.trees);
+    console.log("Phone playtest passed: daisy, move, reward, land, second bed, pansy, pine and persistence across three reopens.");
   } finally { await browser.close(); }
 }
 main().catch(err=>{console.error(err);process.exitCode=1;});

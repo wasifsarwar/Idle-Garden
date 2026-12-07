@@ -146,6 +146,14 @@ func planter(p:Node3D,cell:Vector2i, purple:bool) -> Node3D:
 		round_shape(blossom,Vector3(0,.041,0),Vector3(.143,.062,.143),"efb746",1,12)
 	return plant
 
+func pine(p:Node3D, cell:Vector2i) -> void:
+	var g:=group(p,Vector3(cell.x,0,cell.y))
+	g.rotation.y=(cell.x*7+cell.y*3)*.19
+	round_shape(g,Vector3(0,.17,0),Vector3(.14,.34,.14),"826956",.78,7)
+	round_shape(g,Vector3(0,.47,0),Vector3(.77,.62,.77),"397e70",0,7)
+	round_shape(g,Vector3(0,.73,0),Vector3(.60,.54,.60),"4a9380",0,7)
+	round_shape(g,Vector3(0,.94,0),Vector3(.41,.47,.41),"65a78d",0,7)
+
 func gardener(p:Node3D) -> Node3D:
 	var g:=group(p)
 	for x: float in [-.068,.068]:

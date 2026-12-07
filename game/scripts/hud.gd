@@ -1,5 +1,7 @@
 extends CanvasLayer
 
+const ToolIcon=preload("res://scripts/tool_icon.gd")
+
 signal tool_selected(mode: String)
 signal claim
 signal restore(raw: String)
@@ -125,16 +127,40 @@ func _ready() -> void:
 	var bar:=HBoxContainer.new()
 	bar.add_theme_constant_override("separation",5)
 	footer.add_child(bar)
-	for spec in [["move","Move"],["land","Land\n$4"],["path","Path\n$2"],["pot","Daisy\n$8"],["pansy","Pansy\n$12"]]:
-		var b:=button(spec[1],tool_selected.emit.bind(spec[0]))
-		b.custom_minimum_size=Vector2(0,45)
+	for spec in [["move","Move"],["land","Land $4"],["path","Path $2"],["pot","Daisy $8"],["pansy","Pansy $12"],["pine","Pine $18"]]:
+		var tool:String=spec[0]
+		var caption:String=spec[1]
+		var b:=button("",tool_selected.emit.bind(tool))
+		b.accessibility_name=caption
+		b.tooltip_text=caption
+		b.custom_minimum_size=Vector2(0,50)
 		b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		b.add_theme_font_size_override("font_size",14)
-		tools[spec[0]]=b
+		b.add_theme_stylebox_override("normal",tool_style(false))
+		b.add_theme_stylebox_override("hover",tool_style(true))
+		b.add_theme_stylebox_override("pressed",tool_style(true))
+		tools[tool]=b
 		bar.add_child(b)
+		var contents:=VBoxContainer.new()
+		b.add_child(contents)
+		contents.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		contents.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		contents.alignment=BoxContainer.ALIGNMENT_CENTER
+		contents.add_theme_constant_override("separation",0)
+		var icon:=ToolIcon.new()
+		icon.tool=tool
+		contents.add_child(icon)
+		var nameplate:=label(caption,12)
+		nameplate.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+		nameplate.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		contents.add_child(nameplate)
 	_build_backup()
 	get_viewport().size_changed.connect(layout)
 	layout()
+
+func tool_style(active:bool) -> StyleBoxFlat:
+	var bg:=Color("#c2bddf") if active else Color("#eeeaf7")
+	var border:=Color("#78739f") if active else Color("#b7b4cc")
+	return style(bg,16,border)
 
 func layout() -> void:
 	var sz:=get_viewport().get_visible_rect().size
@@ -198,6 +224,5 @@ func display(mode:String, money:int, rate:int, heading:String, detail:String, co
 		current_mode=mode
 		for tool in tools:
 			var active:bool=tool==mode or (tool=="move" and mode=="drop")
-			tools[tool].add_theme_stylebox_override("normal",style(MOSS if active else PAPER,12,LINE))
-			tools[tool].add_theme_color_override("font_color",PAPER if active else INK)
+			tools[tool].add_theme_stylebox_override("normal",tool_style(active))
 	layout()
