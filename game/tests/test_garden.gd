@@ -1,0 +1,81 @@
+extends SceneTree
+
+const Garden=preload("res://scripts/garden.gd")
+const Island=preload("res://scripts/island.gd")
+var failures := 0
+
+func check(ok:bool, message:String) -> void:
+	if not ok:
+		push_error(message)
+		failures+=1
+
+func _initialize() -> void:
+	call_deferred("run")
+
+func run() -> void:
+	var g:=Garden.new()
+	g.start(100)
+	var starter:=Garden.START_POT
+	var bed:=Vector2i(1,1)
+	check(not g.harvest(starter,102),"a bud pays nothing")
+	check(g.harvest(starter,103) and not g.harvest(starter,103),"one payout per bloom")
+	check(g.move_pot(starter,bed) and g.pots[bed]==110,"moving preserves growth")
+	check(g.collect_goal() and not g.collect_goal(),"one path reward")
+	check(g.buy("land",Vector2i(2,1),104),"adjacent land purchase")
+	check(not g.buy("pot",bed,104),"occupied bed rejects placement")
+	check(g.buy("pot",Vector2i(2,1),104),"second bed")
+	check(g.settle(164)==120 and g.settle(164)==0,"away income applied once")
+	check(g.settle(160)==0 and g.last_income==164,"backward clock")
+	check(g.settle(864164)==Garden.MAX_AWAY*2,"away income cap")
+	var raw:=g.encode()
+	var copy:=Garden.new()
+	check(copy.decode(raw) and copy.encode()==raw,"versioned round trip")
+	check(not copy.decode('{"version":2}') and copy.encode()==raw,"invalid restore preserves current garden")
+	var args:=OS.get_cmdline_user_args()
+	if args.is_empty():
+		push_error("Pass an empty scratch directory after --")
+		quit(2)
+		return
+	var game:=Island.new()
+	game.save_directory=args[0]
+	root.add_child(game)
+	await process_frame
+	game.garden.pots[starter]=game.now()
+	game.interact(starter)
+	game.select_tool("move")
+	game.interact(starter)
+	game.interact(bed)
+	game._claim()
+	game.select_tool("land")
+	game.interact(Vector2i(2,1))
+	game.select_tool("pot")
+	game.interact(Vector2i(2,1))
+	check(game.garden.pots.size()==2 and game.garden.goal_claimed,"controller opening loop")
+	game.garden.pots[bed]=game.now()
+	for i in 50: game._process(0.15)
+	check(game.garden.harvested==2,"reachable ripe daisy is harvested by gardener")
+	game.save()
+	check(game.revision>1,"save reached disk")
+	var balance:int=game.garden.cents
+	root.remove_child(game)
+	game.free()
+	game=Island.new()
+	game.save_directory=args[0]
+	root.add_child(game)
+	check(game.garden.pots.has(bed) and game.garden.pots.size()==2,"reopened layout")
+	check(game.garden.cents>=balance and game.garden.goal_claimed,"reopened cash and reward")
+	# A half-written latest slot must fall back to the previous completed state.
+	var slot:=game.revision%2
+	root.remove_child(game)
+	game.free()
+	var file:=FileAccess.open(args[0].path_join("sprout-isle-%d.json"%slot),FileAccess.WRITE)
+	file.store_string("{")
+	file.close()
+	game=Island.new()
+	game.save_directory=args[0]
+	root.add_child(game)
+	check(game.garden.pots.size()==2 and game.garden.goal_claimed,"interrupted save recovery")
+	print("Garden checks: ",failures," failures")
+	root.remove_child(game)
+	game.free()
+	quit(1 if failures else 0)

@@ -1,0 +1,166 @@
+extends RefCounted
+
+const HOME := Vector2i(-1, -1)
+const START_POT := Vector2i(2, 2)
+const STEPS := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
+const TERRESTRIAL := ["grass", "path", "home"]
+const BOUND := 3
+const BLOOM_SECONDS := 7
+const HARVEST_CENTS := 200
+const REWARD := 1000
+const PRICES := {"land": 400, "pot": 800, "path": 200}
+const MAX_AWAY := 8 * 3600
+const MAX_MONEY := 9000000000000
+
+var ground: Dictionary = {}
+var pots: Dictionary = {}
+var cents := 0
+var last_income := 0
+var harvested := 0
+var goal_ready := false
+var goal_claimed := false
+
+func start(now: int) -> void:
+	ground = {HOME: "home", Vector2i(0,-1): "grass", Vector2i(-1,0): "path",
+		Vector2i(0,0): "path", Vector2i(1,0): "path", Vector2i(0,1): "grass",
+		Vector2i(1,1): "grass", START_POT: "grass"}
+	pots = {START_POT: now + 3}
+	last_income = now
+
+func income_rate() -> int:
+	return pots.size() if harvested > 0 else 0
+
+func settle(now: int) -> int:
+	var elapsed := clampi(now - last_income, 0, MAX_AWAY)
+	var before := cents
+	cents = mini(MAX_MONEY, cents + elapsed * income_rate())
+	last_income = maxi(last_income, now)
+	return cents - before
+
+func harvest(cell: Vector2i, now: int) -> bool:
+	if not pots.has(cell) or now < int(pots[cell]):
+		return false
+	settle(now)
+	pots[cell] = last_income + BLOOM_SECONDS
+	harvested += 1
+	cents = mini(MAX_MONEY, cents + HARVEST_CENTS)
+	return true
+
+func walk_route() -> Array[Vector2i]:
+	var route: Array[Vector2i] = []
+	var visited := {}
+	for delta: Vector2i in STEPS:
+		var door := HOME + delta
+		if ground.get(door) == "path":
+			_visit(door, visited, route)
+			break
+	return route
+
+func _visit(cell: Vector2i, visited: Dictionary, route: Array[Vector2i]) -> void:
+	visited[cell] = true
+	route.append(cell)
+	for delta: Vector2i in STEPS:
+		var neighbor := cell + delta
+		if ground.get(neighbor) == "path" and not visited.has(neighbor):
+			_visit(neighbor, visited, route)
+			route.append(cell)
+
+func can_place(tool: String, cell: Vector2i) -> bool:
+	if absi(cell.x) > BOUND or absi(cell.y) > BOUND:
+		return false
+	if tool == "land":
+		if ground.has(cell):
+			return false
+		for d: Vector2i in STEPS:
+			if ground.has(cell + d):
+				return true
+		return false
+	return tool in ["move","path","pot"] and ground.get(cell) == "grass" and not pots.has(cell)
+
+func move_pot(from: Vector2i, to: Vector2i) -> bool:
+	if not pots.has(from) or not can_place("move", to):
+		return false
+	pots[to] = pots[from]
+	pots.erase(from)
+	var route := walk_route()
+	for d: Vector2i in STEPS:
+		if route.has(to + d):
+			goal_ready = true
+	return true
+
+func collect_goal() -> bool:
+	if not goal_ready or goal_claimed:
+		return false
+	goal_claimed = true
+	cents = mini(MAX_MONEY, cents + REWARD)
+	return true
+
+func buy(tool: String, cell: Vector2i, now: int) -> bool:
+	if not PRICES.has(tool) or not can_place(tool, cell):
+		return false
+	settle(now)
+	if cents < int(PRICES[tool]):
+		return false
+	cents -= int(PRICES[tool])
+	match tool:
+		"land": ground[cell] = "grass"
+		"path": ground[cell] = "path"
+		"pot": pots[cell] = last_income + BLOOM_SECONDS
+	return true
+
+func encode() -> String:
+	var tiles := []
+	for cell: Vector2i in ground:
+		tiles.append([cell.x, cell.y, ground[cell]])
+	var flowers := []
+	for cell: Vector2i in pots:
+		flowers.append([cell.x, cell.y, pots[cell]])
+	return JSON.stringify({"version":1, "cash":cents, "time":last_income,
+		"harvests":harvested, "goal_ready":goal_ready, "goal_claimed":goal_claimed,
+		"ground":tiles, "pots":flowers})
+
+static func _whole(value: Variant, lo: int, hi: int) -> bool:
+	return (value is int or value is float) and value >= lo and value <= hi and value == floor(value)
+
+func decode(raw: String) -> bool:
+	if raw.length() > 24000:
+		return false
+	var data: Variant = JSON.parse_string(raw)
+	if not data is Dictionary or data.get("version") != 1:
+		return false
+	if not _whole(data.get("cash"),0,MAX_MONEY) or not _whole(data.get("harvests"),0,MAX_MONEY):
+		return false
+	if not _whole(data.get("time"),0,32503680000):
+		return false
+	if not data.get("goal_ready") is bool or not data.get("goal_claimed") is bool:
+		return false
+	if data.goal_claimed and not data.goal_ready:
+		return false
+	var tiles := {}
+	var flowers := {}
+	for kind in ["ground","pots"]:
+		var rows: Variant = data.get(kind)
+		if not rows is Array or rows.is_empty() or rows.size() > (2*BOUND+1)**2:
+			return false
+		for row in rows:
+			if not row is Array or row.size()!=3 or not _whole(row[0],-BOUND,BOUND) or not _whole(row[1],-BOUND,BOUND):
+				return false
+			var cell := Vector2i(int(row[0]),int(row[1]))
+			if kind == "ground":
+				if tiles.has(cell) or not row[2] in TERRESTRIAL or (row[2]=="home") != (cell==HOME):
+					return false
+				tiles[cell]=row[2]
+			else:
+				if flowers.has(cell) or tiles.get(cell)!="grass" or not _whole(row[2],0,32503680100):
+					return false
+				flowers[cell]=int(row[2])
+	if tiles.get(HOME)!="home" or tiles.get(Vector2i(-1,0))!="path":
+		return false
+	ground=tiles
+	pots=flowers
+	cents=int(data.cash)
+	last_income=int(data.time)
+	harvested=int(data.harvests)
+	goal_ready=data.goal_ready
+	goal_claimed=data.goal_claimed
+	return true

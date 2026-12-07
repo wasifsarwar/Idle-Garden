@@ -1,0 +1,32 @@
+"""Package a Godot web export as one offline-playable HTML file."""
+import base64
+import gzip
+import json
+import sys
+from pathlib import Path
+
+source = Path(sys.argv[1])
+destination = Path(sys.argv[2])
+assets = {}
+for suffix in ("wasm", "pck"):
+    name = "index." + suffix
+    assets[name] = base64.b64encode(gzip.compress((source / name).read_bytes(), mtime=0)).decode()
+js = (source / "index.js").read_text().replace("</script", r"<\/script")
+bootstrap = """
+<script>
+const gardenFiles = __FILES__;
+const fetchFromNetwork = window.fetch.bind(window);
+window.fetch = async function(request, options) {
+  const url = new URL(request.url || String(request), document.baseURI);
+  const name = url.pathname.split("/").pop();
+  if (url.origin !== location.origin || !(name in gardenFiles)) return fetchFromNetwork(request, options);
+  const compressed = Uint8Array.from(atob(gardenFiles[name]), c => c.charCodeAt(0));
+  const bytes = new Blob([compressed]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Response(bytes, {headers: {"Content-Type": name.endsWith(".wasm") ? "application/wasm" : "application/octet-stream"}});
+};
+</script>
+""".replace("__FILES__", json.dumps(assets))
+html = (source / "index.html").read_text()
+marker = '<script src="index.js"></script>'
+assert html.count(marker) == 1
+destination.write_text(html.replace(marker, bootstrap + "<script>" + js + "</script>"))

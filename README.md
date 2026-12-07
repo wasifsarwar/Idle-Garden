@@ -1,1 +1,25 @@
 # Idle-Garden
+
+Sprout Isle is a single-player isometric flower garden built in Godot 4.7.2. Pick the first daisy, move its pot beside the cottage path, and let the gardener take the next harvest. The first path reward buys a land tile and a second pot.
+
+## Play
+
+Tap a ripe flower to collect $2. Long-press a pot to move it, or choose **Move**, tap the pot, then tap a marked grass tile. The gardener follows paving connected to the cottage and harvests neighboring blooms. **Land**, **Path**, and **Pot** show legal placements and prices. After the first harvest, each pot also earns one cent per second. These timings and prices are prototype settings.
+
+The game autosaves locally. Open **Garden save** to copy your garden or paste and restore a backup. Away earnings accrue for up to eight hours per absence. A second tab waits while the first garden is open in browsers that support Web Locks.
+
+## Run and publish
+
+Open `game/project.godot` in Godot 4.7.2 and press F6 on the Island scene, or F5 from the editor. With matching web export templates installed, run from the repository root:
+
+```sh
+godot --headless --path game --import
+godot --headless --path game --script tests/test_garden.gd -- "$(mktemp -d)"
+mkdir -p web
+godot --headless --path game --export-release Web ../web/index.html
+python3 -m http.server 8000 --directory web
+```
+
+Open `http://localhost:8000`. To make a single HTML file for a current desktop browser, run `python3 tools/standalone.py web Sprout-Isle.html`. The hosted build uses standard Godot web files and a stable browser storage location. Local-file storage varies by browser.
+
+The Pages workflow builds from source on pushes to main. Select **GitHub Actions** as the publishing source in the repository's Pages settings.
