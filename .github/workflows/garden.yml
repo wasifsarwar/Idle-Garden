@@ -10,6 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
+    timeout-minutes: 20
     runs-on: ubuntu-latest
     env:
       GODOT_VERSION: 4.7.2
@@ -56,6 +57,7 @@ jobs:
         with:
           path: web
   publish:
+    timeout-minutes: 20
     needs: build
     runs-on: ubuntu-latest
     permissions:

@@ -173,10 +173,18 @@ element("reset").onclick=async()=>{
   try { await sendPasswordResetEmail(auth,element("email").value.trim()); note="If that account exists, check your email for a reset link."; }
   catch {note="Could not request a reset. Try again when connected.";} render();
 };
-element("sync").onclick=()=>{note="";if(fatal) void activate(auth.currentUser);else void flush();render();};
+function checkpoint() {
+  if (current && table && !transitioning && !switching) game("checkpoint","","");
+}
+element("sync").onclick=()=>{
+  note="";
+  if (fatal) void activate(auth.currentUser);
+  else { checkpoint(); void flush(); }
+  render();
+};
 element("out").onclick=async()=>{
   note="";
-  if (!remoteConflict && !fatal) await flush();
+  if (!remoteConflict && !fatal) { checkpoint(); await flush(); }
   try {await signOut(auth);} catch {note="Sign-out failed. Try again.";render();}
 };
 function resolveConflict(useCloud) {
@@ -192,4 +200,6 @@ element("local").onclick=()=>resolveConflict(false);
 element("close").onclick=()=>dialog.close();
 element("backup").onclick=()=>{ dialog.close(); game("backup","",""); };
 window.addEventListener("online",()=>{if(fatal && current) void activate(current);else void flush();});
-document.addEventListener("visibilitychange",()=>{if(document.hidden) void flush();});
+document.addEventListener("visibilitychange",()=>{
+  if (document.hidden) { checkpoint(); void flush(); }
+});

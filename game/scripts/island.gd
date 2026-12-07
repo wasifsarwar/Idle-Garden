@@ -105,6 +105,10 @@ func open_account() -> void:
 
 func _account_action(args:Array) -> void:
 	if args.size()!=3: return
+	if args[0]=="checkpoint":
+		garden.settle(now())
+		save()
+		return
 	if args[0]=="backup":
 		hud.show_backup(garden.encode())
 		return

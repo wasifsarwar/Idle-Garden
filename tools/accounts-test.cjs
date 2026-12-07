@@ -4,7 +4,7 @@ const {randomUUID} = require("node:crypto");
 const {chromium} = require("playwright");
 const {initializeApp, deleteApp} = require("firebase/app");
 const {getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, deleteUser, connectAuthEmulator} = require("firebase/auth");
-const {getFirestore, connectFirestoreEmulator, doc, getDoc, deleteDoc, setDoc} = require("firebase/firestore/lite");
+const {getFirestore, connectFirestoreEmulator, doc, getDoc, deleteDoc, setDoc, serverTimestamp, runTransaction} = require("firebase/firestore/lite");
 const production = require("../cloud/firebase-config.json");
 const url = new URL(process.argv[2] || "http://127.0.0.1:8000");
 const emulator = ["localhost","127.0.0.1"].includes(url.hostname) && url.searchParams.get("emulator") === "1";
@@ -95,7 +95,7 @@ async function main() {
     assert.equal((await getDoc(doc(other.db,"gardens",stranger.uid))).exists(),false);
     const foreign=doc(other.db,"gardens",user.uid);
     await assert.rejects(getDoc(foreign),e=>e.code==="permission-denied");
-    await assert.rejects(setDoc(foreign,checkpoint),e=>e.code==="permission-denied");
+    await assert.rejects(setDoc(foreign,{...checkpoint,revision:checkpoint.revision+1,mutation:randomUUID(),updatedAt:serverTimestamp()}),e=>e.code==="permission-denied");
     console.log("Firebase rejected cross-account reads and writes.");
     await first.ctx.close();
     const second=await device(browser);
@@ -120,6 +120,29 @@ async function main() {
     await submit(third.page,owner,"Sign in");
     await until(()=>disk(third.page,user.uid),g=>g?.goal_ready && g.harvests>=1,"updated layout on a fresh device");
     console.log("Passed real account sign-in, automatic checkpoint, cross-device restore and guest isolation.");
+    await third.page.reload();
+    await third.page.locator("#splash").waitFor({state:"hidden",timeout:90000});
+    await menu(third.page);
+    await third.page.locator("#account-member").waitFor();
+    await until(()=>third.page.locator("#account-status").innerText(),s=>s.includes(owner.email) && !/Opening|Connecting/.test(s),"remembered account after reload");
+    await third.page.locator("#account-close").click();
+    await third.ctx.setOffline(true);
+    await third.page.touchscreen.tap(344,669);
+    await until(()=>disk(third.page,user.uid),g=>g?.goal_claimed,"offline reward saved to the device");
+    // A separate signed-in session commits progress during the outage.
+    await runTransaction(owner.db,async tx=>{
+      const old=(await tx.get(ref)).data(), garden=JSON.parse(old.snapshot);
+      assert.equal(garden.goal_claimed,false);
+      garden.cash+=500;
+      tx.set(ref,{snapshot:JSON.stringify(garden),revision:old.revision+1,mutation:randomUUID(),updatedAt:serverTimestamp()});
+    });
+    await menu(third.page);
+    await third.ctx.setOffline(false);
+    await third.page.locator("#account-conflict").waitFor({timeout:90000});
+    assert.equal(JSON.parse((await getDoc(ref)).data().snapshot).goal_claimed,false);
+    await third.page.locator("#account-local").click();
+    await until(async()=>JSON.parse((await getDoc(ref)).data().snapshot),g=>g.goal_claimed,"explicitly chosen offline garden syncs");
+    console.log("Offline progress survived reconnect. The other device's save was only replaced after an explicit choice.");
   } finally {
     await browser.close();
     if(attemptedCreate && !owner.auth.currentUser) {
