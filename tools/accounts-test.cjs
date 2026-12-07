@@ -6,8 +6,11 @@ const {initializeApp, deleteApp} = require("firebase/app");
 const {getAuth, createUserWithEmailAndPassword, deleteUser, connectAuthEmulator} = require("firebase/auth");
 const {getFirestore, connectFirestoreEmulator, doc, getDoc, deleteDoc, setDoc, serverTimestamp, runTransaction} = require("firebase/firestore/lite");
 const production = require("../cloud/firebase-config.json");
-const url = new URL(process.argv[2] || "http://127.0.0.1:8000");
-const emulator = ["localhost","127.0.0.1"].includes(url.hostname) && url.searchParams.get("emulator") === "1";
+const url = new URL(process.argv[2] || "http://127.0.0.1:8000/?emulator=1");
+const loopback = ["localhost", "127.0.0.1"].includes(url.hostname);
+const emulator = loopback && url.searchParams.get("emulator") === "1";
+if (loopback && !emulator) throw new Error("Local account tests require ?emulator=1 in the game URL.");
+if (url.hostname === "[::1]") throw new Error("Use 127.0.0.1:8000/?emulator=1 for local account tests.");
 const config = emulator ? {projectId:"demo-sprout-garden",apiKey:"demo-key",appId:"1:123:web:demo"} : production;
 const controls=(process.env.GARDEN_MOBILE_FIXTURE || emulator) ? require("./mobile-fixture.cjs").mobileFixture()
   : {world:{starter:[231,454],bed:[220,419]},screens:{opening:{Save:[381,94]}}};
