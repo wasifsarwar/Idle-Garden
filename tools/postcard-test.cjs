@@ -10,6 +10,9 @@ module.exports = async function testPostcard(page, fixture) {
   await tap(controls["Make PNG"]);
   const preview = page.locator("#postcard-dialog[open]");
   await preview.waitFor({timeout:20000});
+  const previewUrl = await page.locator("#postcard-print").getAttribute("src");
+  assert.equal(await page.locator("#postcard-download").getAttribute("href"), previewUrl);
+  assert.match(await page.locator("#postcard-help").textContent(), /Save Image or Save to Photos if offered/);
   const dimensions = await page.locator("#postcard-print").evaluate(async image => {
     await image.decode();
     const sample = document.createElement("canvas");
@@ -35,6 +38,12 @@ module.exports = async function testPostcard(page, fixture) {
   assert.equal(png.readUInt32BE(20),dimensions.height);
   await page.getByRole("button",{name:"Back to framing"}).click();
   await preview.waitFor({state:"hidden"});
+  await page.waitForFunction(() => document.activeElement?.id === "canvas"
+    && !document.getElementById("postcard-print").hasAttribute("src")
+    && !document.getElementById("postcard-download").hasAttribute("href"));
+  assert.equal(await page.evaluate(async url => {
+    try { await fetch(url); return true; } catch { return false; }
+  }, previewUrl), false, "closing the preview releases its image URL");
   await tap(controls.Back);
   await tap(fixture.screens.opening.Save);
   await page.locator("#account-dialog[open]").waitFor({timeout:15000});

@@ -475,8 +475,8 @@ func show_help() -> void:
 		sheet_body.add_child(wrap_label(help_heading,16))
 		sheet_body.add_child(wrap_label(help_details,14,LEAF))
 	sheet_body.add_child(wrap_label("Tap a ripe flower to harvest, or swipe across several. Tap a growing flower to see its timer and upgrades."))
-	sheet_body.add_child(wrap_label("Hold and drag a pot to move it. You can also choose Edit → Move, tap an object, then tap its destination."))
-	sheet_body.add_child(wrap_label("Choose Ground → Land once and tap along the shore. Done returns to harvesting. Gardeners walk on sidewalks and bridges to reach flowers."))
+	sheet_body.add_child(wrap_label("Hold and drag a pot to move it. You can also choose Edit, then Move, tap an object, then tap its destination."))
+	sheet_body.add_child(wrap_label("Choose Ground, then Land once and tap along the shore. Done returns to harvesting. Gardeners walk on sidewalks and bridges to reach flowers."))
 	sheet_body.add_child(wrap_label("Pinch to zoom and use two fingers to pan around a larger island. On a mouse, scroll to zoom toward the pointer."))
 	layout.call_deferred()
 

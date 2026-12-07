@@ -254,6 +254,9 @@ func _notification(what:int) -> void:
 		save()
 
 func _frame_camera() -> void:
+	if postcard and postcard.visible:
+		postcard.frame_camera()
+		return
 	var size_px:=get_viewport().get_visible_rect().size
 	if size_px.y<=0 or not camera.is_inside_tree(): return
 	var aspect:=size_px.x/size_px.y
@@ -271,7 +274,7 @@ func _frame_camera() -> void:
 		extent=maxf(extent,Vector2(cell.x-middle.x,cell.y-middle.z).length()+.75)
 	if mode in WATER_TOOLS: extent+=.62
 	var fit:=maxf(7.10,maxf(extent*1.78/aspect,extent*1.62))
-	var pan_limit:=extent if postcard and postcard.visible else extent*(1.0-1.0/zoom_factor)
+	var pan_limit:=extent*(1.0-1.0/zoom_factor)
 	view_pan=view_pan.limit_length(pan_limit)
 	middle+=view_pan
 	camera.size=fit/zoom_factor
@@ -361,7 +364,7 @@ func rebuild() -> void:
 	if new_sightings!=0 and is_node_ready():
 		for id:int in ButterflyVisitors.VISITORS.size():
 			if new_sightings & (1 << id):
-				say("%s spotted · Help → Field guide" % ButterflyVisitors.VISITORS[id].name,4)
+				say("%s spotted · Help: Field guide" % ButterflyVisitors.VISITORS[id].name,4)
 				break
 	refresh_marks()
 	_frame_camera()

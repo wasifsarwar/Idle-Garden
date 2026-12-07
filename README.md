@@ -24,7 +24,9 @@ Sprout Idle Garden is a single-player isometric garden built with Godot. Pick a 
 - Use **Flowers** to plant a new species. Tap a growing flower to inspect its timer, income, payout and upgrade. Harvesting earns garden XP. Tulips unlock at level 3 and sunflowers at level 5. **Flowers → Seed packets** adds California poppies at level 4, lavender at level 6 and bluebells at level 7.
 - Look in **Buildings** for another cottage after buying your first pine. Each cottage has its own gardener, who walks only the sidewalks and bridges connected to it. Connect the beds you want each gardener to reach.
 - Tap a placed decoration to turn, move or sell it. Set a fountain or lamp beside flowers and a coffee cart beside your gardener's route.
-- **Edit** contains gardener appearance, pronouns and removal. Check the refund before selling or discarding an item. **Edit → Postcard** frames the island and saves a 4:3 PNG. **Help** contains the short controls guide and the butterfly field guide.
+- **Edit** contains gardener appearance, pronouns and removal. Check the refund before selling or discarding an item. **Edit → Postcard** fits the whole garden inside a 4:3 frame, including houses, trees and bridges. Drag or zoom to adjust the composition; leaving postcard mode restores your previous view. **Help** contains the short controls guide and the butterfly field guide.
+
+After making a postcard, use the image-sharing option on supported browsers. On iPhone, choose **Save Image** in the native share sheet when available, or touch and hold the preview to save it to Photos. **Download PNG** remains available for saving a file. Websites cannot write directly to your photo library without a system action.
 
 ## Accounts and saving
 
