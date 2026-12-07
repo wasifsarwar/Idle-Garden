@@ -96,8 +96,10 @@ func run() -> void:
 	rules.start(100)
 	rules.cents=1400
 	check(not rules.buy("pansy",empty,100),"pansy locked on the starter island")
-	game.garden.cents=1200
 	var stamp:=game.now()
+	# Settle first so idle income from the last frame cannot change the expected balance.
+	game.garden.settle(stamp)
+	game.garden.cents=1200
 	check(game.garden.buy("pansy",empty,stamp),"unlock and buy the first pansy")
 	check(game.garden.income_rate()==5 and not game.garden.harvest(empty,stamp+10),"pansy rate and growth")
 	check(game.garden.harvest(empty,stamp+11) and game.garden.cents==555,"pansy pays five dollars plus idle earnings")
