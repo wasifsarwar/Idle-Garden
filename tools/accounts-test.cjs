@@ -168,17 +168,28 @@ async function matureProviderMigration(browser,account) {
   await tap(fixture.world.mature_under_pansy);
   await tap(fixture.world.mature_under_pansy);
   await until(()=>disk(page,uid),g=>g?.finishes.some(([x,y,t])=>x===0 && y===-2 && t==="grass_rose"),"migrated pansy tile repainted");
+  await choose("mature_flowers","Flowers","Seed packets");
+  await button("Seed packets","Lavender");
+  await tap(fixture.world.mature_empty_two);
+  await until(()=>disk(page,uid),g=>g?.seeds?.some(([x,y,seed])=>x===2 && y===2 && seed==="lavender"),"planted lavender");
+  await choose("mature_buildings","Buildings","Decor");
+  await button("Decor","Cedar bench");
+  await tap(fixture.world.mature_cottage);
+  await tap(fixture.world.mature_cottage);
+  await until(()=>disk(page,uid),g=>g?.decor?.some(([x,y,item])=>x===-1 && y===2 && item==="bench"),"placed the cedar bench");
   await choose("ground","Ground","Land");
   await tap(fixture.world["edge_-4_0"]);
   const complete=g=>g?.cash>10000 && g?.ground?.length===50 && g.ground.some(([x,y,t])=>x===1 && y===2 && t==="home")
     && g.ground.some(([x,y])=>x===-4 && y===0) && g.finishes.some(([x,y,t])=>x===0 && y===-2 && t==="grass_rose")
-    && g.upgrades.some(([x,y,l])=>x===0 && y===-2 && l===2);
+    && g.upgrades.some(([x,y,l])=>x===0 && y===-2 && l===2)
+    && g.seeds?.some(([x,y,seed])=>x===2 && y===2 && seed==="lavender")
+    && g.decor?.some(([x,y,item])=>x===-1 && y===2 && item==="bench");
   const checkpoint=await until(async()=>JSON.parse((await getDoc(ref)).data().snapshot),complete,"expanded and decorated account synced");
-  console.log("Legacy cloud checkpoint preserved two hours of away earnings and the four island edits.");
+  console.log("The updated cloud garden preserved two hours of away earnings, its lavender and its bench.");
   await deviceA.ctx.close();
   async function restored(page) {
     const data=await until(()=>disk(page,uid),complete,"restoring the same mature layout and high balance");
-    for(const key of ["ground","finishes","upgrades","trees"]) assert.deepEqual(data[key],checkpoint[key]);
+    for(const key of ["ground","finishes","upgrades","trees","seeds","decor"]) assert.deepEqual(data[key],checkpoint[key]);
     assert.deepEqual(data.pots.map(([x,y,,kind])=>[x,y,kind]),checkpoint.pots.map(([x,y,,kind])=>[x,y,kind]));
   }
   const googleDevice=await device(browser); await menu(googleDevice.page);

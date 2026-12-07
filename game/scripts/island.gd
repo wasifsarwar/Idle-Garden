@@ -3,13 +3,18 @@ extends Node3D
 const Garden = preload("res://scripts/garden.gd")
 const Models = preload("res://scripts/models.gd")
 const Hud = preload("res://scripts/hud.gd")
+const ButterflyVisitors = preload("res://scripts/butterflies.gd")
+const Postcard = preload("res://scripts/postcard.gd")
+const Furnishings = preload("res://scripts/furnishings.gd")
 const MISSING := Vector2i(99,99)
 const STEP_TIME := 1.05
 
 var garden := Garden.new()
 var art := Models.new()
+var butterfly_visitors := ButterflyVisitors.new()
 var hud := Hud.new()
 var camera := Camera3D.new()
+var postcard: Postcard
 var board := Node3D.new()
 var marks := Node3D.new()
 var plants := {}
@@ -18,9 +23,15 @@ var tile_styles := {}
 var item_nodes := {}
 var item_styles := {}
 var landing_marker: Node3D
+var decor_preview: Node3D
+var decor_target:=MISSING
 var marker_cell := MISSING
 var marker_valid := false
 var finish_preview := MISSING
+var brushing := false
+var brush_cells: Dictionary[Vector2i,bool] = {}
+var brush_full := false
+var brush_receipt := ""
 var drag_lift: Node3D
 var drag_start_position := Vector3.ZERO
 var drag_offset := Vector3.ZERO
@@ -83,6 +94,7 @@ func _ready() -> void:
 	if away>=60 and earned>0:
 		say("Welcome back  ·  +$%.2f" % (earned/100.0),6)
 	add_child(board)
+	add_child(butterfly_visitors)
 	add_child(marks)
 	add_child(camera)
 	camera.projection=Camera3D.PROJECTION_ORTHOGONAL
@@ -152,6 +164,7 @@ func _account_action(args:Array) -> void:
 	if not uid.is_empty() and DirAccess.make_dir_recursive_absolute(directory)!=OK:
 		web_accounts.applied(false)
 		return
+	if postcard and postcard.visible: postcard.close()
 	_cancel_gesture()
 	touches.clear()
 	navigating=false
@@ -261,7 +274,7 @@ func _frame_camera() -> void:
 		extent=maxf(extent,Vector2(cell.x-middle.x,cell.y-middle.z).length()+.75)
 	if mode=="land": extent+=.62
 	var fit:=maxf(7.10,maxf(extent*1.78/aspect,extent*1.62))
-	var pan_limit:=extent*(1.0-1.0/zoom_factor)
+	var pan_limit:=extent if postcard and postcard.visible else extent*(1.0-1.0/zoom_factor)
 	view_pan=view_pan.limit_length(pan_limit)
 	middle+=view_pan
 	camera.size=fit/zoom_factor
@@ -278,8 +291,9 @@ func _clear_workers() -> void:
 	workers.clear()
 
 func _item_style(cell:Vector2i) -> String:
+	if garden.decor.has(cell): return "%s:%d" % garden.decor[cell]
 	if garden.pots.has(cell):
-		return "%s:%d" % [garden.species_id(cell),garden.pot_level(cell)]
+		return "%s:%d" % [garden.flower_id(cell),garden.pot_level(cell)]
 	if garden.pines.has(cell): return "pine"
 	var ground_type:String=garden.ground.get(cell,"")
 	return ground_type if ground_type in ["home","cottage"] else ""
@@ -302,12 +316,16 @@ func _refresh_cell(cell:Vector2i) -> void:
 		item_nodes.erase(cell)
 		plants.erase(cell)
 	item_styles[cell]=style
+	if garden.decor.has(cell):
+		var entry:Array=garden.decor[cell]
+		item_nodes[cell]=Furnishings.model(art,board,cell,entry[0],entry[1])
+		return
 	match style:
 		"": pass
 		"home","cottage": item_nodes[cell]=art.cottage(board,cell,style=="home")
 		"pine": item_nodes[cell]=art.pine(board,cell)
 		_:
-			var plant:=art.planter(board,cell,garden.species_id(cell),garden.pot_level(cell))
+			var plant:=art.planter(board,cell,garden.flower_id(cell),garden.pot_level(cell))
 			plants[cell]=plant
 			item_nodes[cell]=plant.get_parent()
 
@@ -331,6 +349,12 @@ func rebuild() -> void:
 			topology_changed=true
 		_refresh_cell(cell)
 	_sync_workers(topology_changed)
+	var new_sightings:=butterfly_visitors.sync(garden)
+	if new_sightings!=0 and is_node_ready():
+		for id:int in ButterflyVisitors.VISITORS.size():
+			if new_sightings & (1 << id):
+				say("%s spotted · Help → Field guide" % ButterflyVisitors.VISITORS[id].name,4)
+				break
 	refresh_marks()
 	_frame_camera()
 
@@ -459,7 +483,7 @@ func _eligible(tool:String,cell:Vector2i) -> bool:
 	match tool:
 		"move": return garden.movable(cell)
 		"drop": return garden.can_place("move",cell)
-		"inspect": return garden.pots.has(cell)
+		"inspect": return garden.pots.has(cell) or garden.decor.has(cell)
 		"remove","sell","discard": return garden.refund(cell)>=0
 		_: return garden.can_place(tool,cell)
 
@@ -523,16 +547,25 @@ func update_hud() -> void:
 	var detail:=""
 	if not mode.is_empty():
 		match mode:
-			"move": detail="Choose a plant, tree, or house."
+			"move": detail="Choose an item to move."
 			"drop": detail="Choose open grass for this item."
 			"land": detail="Tap water to add land. Select Done when finished."
-			"inspect": detail="Tap a flower for growth and upgrades."
+			"inspect": detail="Choose a flower or a decoration."
 			"remove","sell","discard": detail="Tap an item to see its refund."
 			"cottage": detail="Place on grass. A sidewalk lets the gardener reach flowers."
 			_:
-				detail="Tap a tile to preview the finish." if _finish_tool() else "Choose a marked tile."
+				detail="Tap to preview or drag to paint." if _finish_tool() else "Choose a marked tile."
 		title="Building"
+		if Furnishings.NAMES.has(mode):
+			detail="Tap open grass to preview. Tap again to place."
+			if decor_target!=MISSING:
+				detail="Tap again to place %s for $%d." % [Furnishings.NAMES[mode],int(Garden.PRICES[mode])/100]
+		if _finish_tool() and not brush_receipt.is_empty(): detail=brush_receipt
 		if finish_preview!=MISSING: detail="Tap the same tile to buy this finish."
+		if brushing:
+			var count:=brush_cells.size()
+			detail="%d %s · %s" % [count,"tile" if count==1 else "tiles",hud._money(count*int(Garden.PRICES[mode]))]
+			detail+=" · Budget reached" if brush_full else " · Release to paint"
 	elif garden.goal_ready and not garden.goal_claimed:
 		title="Beside the path"
 		detail="Your gardener can reach the pot."
@@ -544,12 +577,16 @@ func update_hud() -> void:
 		detail="Hold the pot and move it beside a sidewalk."
 	var message:=toast if Time.get_ticks_msec()<toast_until else storage_error
 	hud.set_garden(garden)
+	hud.has_decor_preview=decor_target!=MISSING
 	hud.display(mode,garden.cents,garden.income_rate(),title,detail,garden.goal_ready and not garden.goal_claimed,message)
 
 func _finish_tool() -> bool:
 	return mode.begins_with("grass_") or mode.begins_with("path_")
 
 func _clear_preview() -> void:
+	if is_instance_valid(decor_preview): _retire(decor_preview)
+	decor_preview=null
+	decor_target=MISSING
 	var old:=finish_preview
 	finish_preview=MISSING
 	if old!=MISSING and garden.ground.has(old) and tile_nodes.has(old):
@@ -564,6 +601,8 @@ func _clear_lift() -> void:
 	dragging=false
 
 func reset_tool() -> void:
+	if brushing: _end_brush(false)
+	brush_receipt=""
 	_clear_lift()
 	_clear_preview()
 	mode=""
@@ -622,6 +661,7 @@ func pick_cell(at:Vector2,include_items:bool) -> Vector2i:
 		var best:=INF
 		for cell:Vector2i in item_nodes:
 			var height:=.68 if garden.pots.has(cell) else 1.14
+			if garden.decor.has(cell): height=Furnishings.HEIGHTS[garden.decor[cell][0]]
 			var top:=camera.unproject_position(Vector3(cell.x,height,cell.y))
 			var base:=camera.unproject_position(Vector3(cell.x,.12,cell.y))
 			var radius:=maxf(5.5,camera.unproject_position(Vector3(cell.x+.34,.12,cell.y)).distance_to(base))
@@ -656,6 +696,21 @@ func _move_selected(cell:Vector2i) -> bool:
 
 func _hud_action(action:String,cell:Vector2i,value:String) -> void:
 	match action:
+		"place_decor":
+			if Furnishings.NAMES.has(mode) and decor_target!=MISSING: interact(decor_target)
+		"postcard":
+			if not postcard:
+				postcard=Postcard.new()
+				hud.add_child(postcard)
+			postcard.open(self)
+		"turn":
+			if garden.rotate_decor(cell):
+				rebuild()
+				save()
+		"relocate":
+			if garden.decor.has(cell): begin_move(cell)
+		"offer_remove":
+			if garden.decor.has(cell): hud.confirm_removal(cell,garden,"remove")
 		"upgrade":
 			if garden.upgrade_pot(cell,now()):
 				rebuild()
@@ -672,7 +727,8 @@ func _hud_action(action:String,cell:Vector2i,value:String) -> void:
 				rebuild()
 				save()
 		"inspect":
-			if garden.pots.has(cell): hud.inspect(cell,garden,now())
+			if garden.decor.has(cell): hud.inspect_decor(cell,garden)
+			elif garden.pots.has(cell): hud.inspect(cell,garden,now())
 	update_hud()
 
 func interact(cell:Vector2i) -> void:
@@ -682,7 +738,8 @@ func interact(cell:Vector2i) -> void:
 		"move":
 			if garden.movable(cell): begin_move(cell)
 		"inspect":
-			if garden.pots.has(cell): hud.inspect(cell,garden,now())
+			if garden.decor.has(cell): hud.inspect_decor(cell,garden)
+			elif garden.pots.has(cell): hud.inspect(cell,garden,now())
 		"remove","sell","discard":
 			if garden.ground.has(cell): hud.confirm_removal(cell,garden,mode)
 		"":
@@ -693,9 +750,19 @@ func interact(cell:Vector2i) -> void:
 				hud.offer_inspect(cell)
 			elif garden.pots.has(cell):
 				hud.inspect(cell,garden,now())
+			elif garden.decor.has(cell):
+				hud.inspect_decor(cell,garden)
 			elif workers.has(cell) and workers[cell].connected.size()<=1:
 				say("Connect a sidewalk.")
 		_:
+			if Furnishings.NAMES.has(mode) and decor_target!=cell:
+				_clear_preview()
+				if garden.can_place(mode,cell):
+					decor_target=cell
+					decor_preview=Furnishings.model(art,board,cell,mode)
+				else: say("Choose empty grass.")
+				update_hud()
+				return
 			if _finish_tool() and finish_preview!=cell:
 				_clear_preview()
 				if garden.can_place(mode,cell):
@@ -732,10 +799,58 @@ func sweep(from:Vector2,to:Vector2) -> void:
 		say(_payout(stroke_amount))
 		update_hud()
 
+# A stroke changes only the tile preview until release. Pinching, leaving the
+# game, or releasing over the controls discards the entire uncommitted stroke.
+func _brush_segment(from:Vector2,to:Vector2) -> void:
+	var changed:=false
+	if not brushing:
+		_clear_preview()
+		brush_receipt=""
+		brushing=true
+		changed=true
+	if not _over_controls(from) and not _over_controls(to):
+		var start:=_surface(from,0)
+		var end:=_surface(to,0)
+		var steps:=maxi(1,ceili(start.distance_to(end)*4.0))
+		var price:=int(Garden.PRICES[mode])
+		for i in range(steps+1):
+			var point:=start.lerp(end,float(i)/steps)
+			var cell:=Vector2i(roundi(point.x),roundi(point.z))
+			if brush_cells.has(cell) or not garden.can_place(mode,cell): continue
+			if (brush_cells.size()+1)*price>garden.cents:
+				changed=changed or not brush_full
+				brush_full=true
+				break
+			brush_cells[cell]=true
+			_paint_tile(cell,mode)
+			changed=true
+	if changed: update_hud()
+
+func _end_brush(commit:bool) -> void:
+	var painted:=0
+	var stamp:=now()
+	for cell:Vector2i in brush_cells:
+		if commit and garden.buy(mode,cell,stamp):
+			tile_styles[cell]=String(garden.ground[cell])+":"+mode
+			painted+=1
+		elif garden.ground.has(cell):
+			_paint_tile(cell,garden.finishes.get(cell,""))
+	if commit and painted>0:
+		brush_receipt="Painted %d %s · −%s" % [painted,"tile" if painted==1 else "tiles",hud._money(painted*int(Garden.PRICES[mode]))]
+		refresh_marks()
+		save()
+	elif commit and brush_full:
+		brush_receipt="More coins needed."
+	brushing=false
+	brush_full=false
+	brush_cells.clear()
+	update_hud()
+
 func _cancel_gesture() -> void:
 	pressed=false
 	pointer=-2
 	sweeping=false
+	if brushing: _end_brush(false)
 	if dragging:
 		reset_tool()
 		refresh_marks()
@@ -750,6 +865,7 @@ func _zoom(at:Vector2,factor:float,previous:Vector2) -> void:
 
 func _navigation(event:InputEvent) -> bool:
 	if event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
+		_cancel_gesture()
 		_zoom(event.position,1.15 if event.button_index==MOUSE_BUTTON_WHEEL_UP else 1/1.15,event.position)
 		return true
 	if event is InputEventScreenTouch:
@@ -781,6 +897,7 @@ func _over_controls(at:Vector2) -> bool:
 # World gestures keep the pointer through release, even if it ends over a HUD
 # button. A cancelled drop restores the lifted node and never activates that UI.
 func _input(event:InputEvent) -> void:
+	if postcard and postcard.visible: return
 	if not pressed and not navigating: return
 	if event is InputEventMouse and event.device==InputEvent.DEVICE_ID_EMULATION: return
 	if not (event is InputEventScreenTouch or event is InputEventScreenDrag or event is InputEventMouseMotion or event is InputEventMouseButton): return
@@ -794,6 +911,10 @@ func _input(event:InputEvent) -> void:
 	get_viewport().set_input_as_handled()
 
 func _unhandled_input(event:InputEvent) -> void:
+	if postcard and postcard.visible:
+		postcard.world_input(event)
+		get_viewport().set_input_as_handled()
+		return
 	if hud.blocks_world(): return
 	if event is InputEventMouse and event.device==InputEvent.DEVICE_ID_EMULATION: return
 	if _navigation(event): return
@@ -820,6 +941,8 @@ func _unhandled_input(event:InputEvent) -> void:
 		if event is InputEventScreenDrag and event.index!=pointer: return
 		if dragging:
 			_update_drag(event.position)
+		elif _finish_tool() and (brushing or event.position.distance_to(down_at)>9):
+			_brush_segment(last_pointer_pos if brushing else down_at,event.position)
 		elif mode in ["","move"] and (sweeping or event.position.distance_to(down_at)>9):
 			if not sweeping and garden.movable(down_cell) and (mode=="move" or Time.get_ticks_msec()-down_ms>=300):
 				_start_drag(event.position)
@@ -843,7 +966,10 @@ func _unhandled_input(event:InputEvent) -> void:
 	elif pressed and pointer==id:
 		pressed=false
 		pointer=-2
-		if sweeping:
+		if brushing:
+			_brush_segment(last_pointer_pos,location)
+			_end_brush(true)
+		elif sweeping:
 			sweep(last_pointer_pos,location)
 			sweeping=false
 		elif dragging:

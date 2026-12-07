@@ -2,6 +2,8 @@ extends CanvasLayer
 
 const ToolIcon = preload("res://scripts/tool_icon.gd")
 const Models = preload("res://scripts/models.gd")
+const ButterflyGuide = preload("res://scripts/butterflies.gd")
+const Furnishings = preload("res://scripts/furnishings.gd")
 
 signal tool_selected(mode: String)
 signal garden_action(action: String, cell: Vector2i, value: String)
@@ -17,25 +19,32 @@ const LEAF := Color("#496354")
 const NO_CELL := Vector2i(-1000,-1000)
 # Keep touch targets in place while a freshly opened scroll area lays out its
 # wrapped labels. Smaller viewports scroll the body beneath the fixed heading.
-const SHEET_HEIGHTS := {"flower":244,"avatar":420,"remove":235,"progress":235,"help":420}
+const SHEET_HEIGHTS := {"flower":244,"avatar":420,"remove":235,"progress":280,"guide":370,"help":420}
 const CATEGORIES := {
-	"Edit": ["move","inspect","remove","avatar"],
+	"Edit": ["move","inspect","remove","avatar","postcard"],
 	"Ground": ["land","path","Grass colors","Paving finishes"],
-	"Grass colors": ["grass_rose","grass_sage","grass_lavender"],
-	"Paving finishes": ["path_brick","path_slate"],
-	"Flowers": ["pot","pansy","tulip","sunflower"],
-	"Buildings": ["cottage","pine"]
+	"Grass colors": ["grass_rose","grass_sage","grass_lavender","grass_honey","grass_lagoon","grass_russet"],
+	"Paving finishes": ["path_brick","path_slate","path_sandstone","path_seaglass"],
+	"Flowers": ["pot","pansy","tulip","sunflower","Seed packets"],
+	"Seed packets": ["poppy","lavender","bluebell"],
+	"Buildings": ["cottage","pine","Decor"],
+	"Decor": ["bench","birdbath","lantern"]
 }
+const CATEGORY_PARENT := {"Grass colors":"Ground","Paving finishes":"Ground","Seed packets":"Flowers","Decor":"Buildings"}
 const CAPTIONS := {
-	"move":"Move", "inspect":"Inspect", "remove":"Remove", "avatar":"Gardener",
+	"bench":"Cedar bench","birdbath":"Songbird bath","lantern":"Amber lantern",
+	"move":"Move", "inspect":"Inspect", "remove":"Remove", "avatar":"Gardener", "postcard":"Postcard",
 	"land":"Land", "path":"Sidewalk", "pot":"Daisy", "pansy":"Pansy", "tulip":"Tulip",
+	"poppy":"California poppy","lavender":"Lavender","bluebell":"Bluebell",
 	"sunflower":"Sunflower", "pine":"Pine", "cottage":"Cottage", "grass_rose":"Rose grass",
 	"grass_sage":"Sage grass", "grass_lavender":"Lavender grass", "path_brick":"Brick",
-	"path_slate":"Slate"
+	"path_slate":"Slate", "grass_honey":"Honey grass", "grass_lagoon":"Lagoon grass",
+	"grass_russet":"Russet grass", "path_sandstone":"Sandstone", "path_seaglass":"Sea glass"
 }
 const LOCK_HINT := {
-	"pansy":"Claim reward + own two pots", "pine":"Grow a pansy", "cottage":"Plant a pine",
-	"tulip":"Garden level 3", "sunflower":"Garden level 5"
+	"pansy":"Claim reward + own two pots", "pine":"Grow a pansy or poppy", "cottage":"Plant a pine",
+	"tulip":"Garden level 3","poppy":"Garden level 4","sunflower":"Garden level 5",
+	"lavender":"Garden level 6","bluebell":"Garden level 7"
 }
 
 var ui := Control.new()
@@ -59,6 +68,8 @@ var inspect_shortcut: Button
 var active_row := PanelContainer.new()
 var active_label: Label
 var done_button: Button
+var place_decor_button: Button
+var has_decor_preview:=false
 var shelf := PanelContainer.new()
 var shelf_title: Label
 var shelf_progress: Label
@@ -261,6 +272,9 @@ func _build_active() -> void:
 	active_label = wrap_label("",14)
 	active_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	actions.add_child(active_label)
+	place_decor_button=button("Place",func(): garden_action.emit("place_decor",NO_CELL,""),true)
+	place_decor_button.hide()
+	actions.add_child(place_decor_button)
 	done_button = button("Done",func(): tool_selected.emit(""))
 	actions.add_child(done_button)
 	active_row.hide()
@@ -335,24 +349,21 @@ func _build_catalog() -> void:
 
 func _toggle_category(group_name: String) -> void:
 	_show_category("" if open_category == group_name else group_name)
-	if not current_mode.is_empty():
+	if not current_mode.is_empty() and open_category != "Edit":
 		tool_selected.emit("")
 
 func _leave_category() -> void:
-	if open_category in ["Grass colors","Paving finishes"]:
-		_show_category("Ground")
-	else:
-		_show_category("")
+	_show_category(CATEGORY_PARENT.get(open_category,""))
 
 func _show_category(group_name: String) -> void:
 	open_category = group_name
 	shelf.visible = not group_name.is_empty()
 	shelf_title.text = group_name
-	shelf_back.text = "Back" if group_name in ["Grass colors","Paving finishes"] else "Close"
+	shelf_back.text = "Back" if CATEGORY_PARENT.has(group_name) else "Close"
 	shelf_progress.visible = group_name == "Flowers"
 	for key: String in category_grids:
 		category_grids[key].visible = key == group_name
-	var parent := "Ground" if group_name in ["Grass colors","Paving finishes"] else group_name
+	var parent: String = CATEGORY_PARENT.get(group_name,group_name)
 	for key: String in categories:
 		categories[key].add_theme_stylebox_override("normal",style(Color("#d6cde4") if key==parent else PAPER,12,LINE))
 	if group_name != "":
@@ -361,12 +372,14 @@ func _show_category(group_name: String) -> void:
 	layout()
 
 func _choose(key: String) -> void:
-	if key in ["Grass colors","Paving finishes"]:
+	if CATEGORY_PARENT.has(key):
 		_show_category(key)
 		return
 	_show_category("")
 	if key == "avatar":
 		show_avatar()
+	elif key == "postcard":
+		garden_action.emit("postcard",NO_CELL,"")
 	else:
 		tool_selected.emit(key)
 
@@ -390,6 +403,9 @@ func set_garden(state) -> void:
 				available = garden.unlocked(key)
 				caption += "  " + _money(garden.PRICES[key])
 				if not available: caption += "\n" + String(LOCK_HINT.get(key,"Locked"))
+				elif garden.SEEDS.has(key):
+					var packet:Dictionary=garden.SEEDS[key]
+					caption+="\n%ds · %s per bloom" % [packet.seconds,_money(garden.SPECIES[packet.family].amount)]
 			tools[key].disabled = not available
 			tools[key].accessibility_name = caption.replace("\n",", ")
 			tool_captions[key].text = caption
@@ -401,8 +417,11 @@ func _progress_text() -> String:
 	var level: int = garden.garden_level()
 	if not garden.pansy_unlocked(): return "%d XP · Unlock pansies by claiming the path reward and owning two pots." % garden.xp
 	if level < 3: return "%d / %d XP · Tulip at level 3" % [garden.xp,garden.LEVEL_XP[2]]
+	if level < 4: return "%d / %d XP · California poppy at level 4" % [garden.xp,garden.LEVEL_XP[3]]
 	if level < 5: return "%d / %d XP · Sunflower at level 5" % [garden.xp,garden.LEVEL_XP[4]]
-	return "%d XP · All flower species unlocked" % garden.xp
+	if level < 6: return "%d / %d XP · Lavender at level 6" % [garden.xp,garden.LEVEL_XP[5]]
+	if level < 7: return "%d / %d XP · Bluebell at level 7" % [garden.xp,garden.LEVEL_XP[6]]
+	return "%d XP · All seven flowers unlocked" % garden.xp
 
 func _money(cents: int) -> String:
 	if cents % 100 == 0: return "$%d" % (cents/100)
@@ -528,6 +547,7 @@ func confirm_removal(cell: Vector2i,state,_kind: String) -> void:
 	if not garden.ground.has(cell): return
 	var thing := "land"
 	if garden.pots.has(cell): thing = garden.species_name(cell)
+	elif garden.decor.has(cell): thing = Furnishings.NAMES[garden.decor[cell][0]]
 	elif garden.pines.has(cell): thing = "pine"
 	elif garden.ground[cell] in ["home","cottage"]: thing = "cottage"
 	elif garden.ground[cell]=="path": thing = "sidewalk"
@@ -551,8 +571,24 @@ func _remove(choice: String) -> void:
 	close_panels()
 	garden_action.emit("remove",cell,choice)
 
+func inspect_decor(cell:Vector2i,state) -> void:
+	if not state.decor.has(cell): return
+	var kind:String=state.decor[cell][0]
+	_start_sheet("decor",Furnishings.NAMES[kind])
+	sheet_cell=cell
+	sheet_body.add_child(button("Turn 90°",_edit_decor.bind("turn"),true))
+	sheet_body.add_child(button("Move",_edit_decor.bind("relocate")))
+	sheet_body.add_child(button("Remove · "+_money(state.refund(cell))+" resale",_edit_decor.bind("offer_remove")))
+	layout.call_deferred()
+
+func _edit_decor(action:String) -> void:
+	var cell:=sheet_cell
+	close_panels()
+	garden_action.emit(action,cell,"")
+
 func show_help() -> void:
 	_start_sheet("help","Garden help")
+	sheet_body.add_child(button("Butterfly field guide",show_field_guide))
 	if not help_heading.is_empty() and help_heading != "Your island":
 		sheet_body.add_child(wrap_label(help_heading,16))
 		sheet_body.add_child(wrap_label(help_details,14,LEAF))
@@ -567,9 +603,31 @@ func show_progress() -> void:
 	_start_sheet("progress","Garden level %d" % garden.garden_level())
 	sheet_body.add_child(wrap_label(_progress_text(),16))
 	sheet_body.add_child(wrap_label("Each flower picked by you or a gardener earns 1 XP."))
+	sheet_body.add_child(button("Butterfly field guide",show_field_guide))
 	sheet_body.add_child(button("Browse flowers",func():
 		close_panels()
 		_show_category("Flowers")))
+	layout.call_deferred()
+
+func show_field_guide() -> void:
+	if garden==null: return
+	_start_sheet("guide","Butterfly field guide")
+	var count:=0
+	for id:int in ButterflyGuide.VISITORS.size():
+		if garden.visitor_mask & (1 << id): count+=1
+	sheet_body.add_child(wrap_label("%d of %d spotted · Neighboring tiles share an edge." % [count,ButterflyGuide.VISITORS.size()],14,LEAF))
+	for id:int in ButterflyGuide.VISITORS.size():
+		var entry:Dictionary=ButterflyGuide.VISITORS[id]
+		var seen:bool=(garden.visitor_mask & (1 << id))!=0
+		var row:=HBoxContainer.new()
+		row.add_theme_constant_override("separation",10)
+		sheet_body.add_child(row)
+		row.add_child(ButterflyGuide.FieldSketch.new(id,seen))
+		var description:=VBoxContainer.new()
+		description.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		row.add_child(description)
+		description.add_child(wrap_label(entry.name+(" · Spotted" if seen else ""),16))
+		description.add_child(wrap_label(entry.hint,14,LEAF))
 	layout.call_deferred()
 
 func show_avatar() -> void:
@@ -692,14 +750,20 @@ func display(mode: String,money: int,rate: int,heading: String,detail: String,co
 	help_details = detail
 	current_mode = mode
 	active_label.text = CAPTIONS.get(mode,mode)
+	place_decor_button.visible=Furnishings.NAMES.has(mode) and has_decor_preview
+	if place_decor_button.visible:
+		place_decor_button.text="Place "+_money(garden.PRICES[mode])
+		place_decor_button.disabled=money<garden.PRICES[mode]
 	match mode:
 		"move": active_label.text = "Move · pick an item"
 		"drop": active_label.text = "Move · choose its new tile"
-		"inspect": active_label.text = "Inspect · pick a flower"
+		"inspect": active_label.text = "Inspect · choose a flower or decoration"
 		"remove": active_label.text = "Remove · choose an item"
 		"land": active_label.text = "Land · $4 each"
 		_:
-			if mode.begins_with("grass_") or mode.begins_with("path_"):
+			if Furnishings.NAMES.has(mode):
+				active_label.text=Furnishings.NAMES[mode] if has_decor_preview else "%s · Tap grass to preview" % Furnishings.NAMES[mode]
+			elif mode.begins_with("grass_") or mode.begins_with("path_"):
 				active_label.text = "%s · %s" % [CAPTIONS.get(mode,mode),detail]
 			elif garden != null and garden.PRICES.has(mode):
 				active_label.text = "%s · %s" % [CAPTIONS.get(mode,mode),_money(garden.PRICES[mode])]

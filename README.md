@@ -4,7 +4,15 @@
 
 Sprout Idle Garden is a single-player isometric garden built with Godot. Pick a ripe daisy, move its pot beside a sidewalk, and claim the first $10 reward. Your gardener walks along the sidewalks to the closest reachable bloom. Tap to harvest one flower or swipe to collect several.
 
-## Redecorating your island in v2.1
+## New in v2.2
+
+- Open **Flowers → Seed packets** for California poppies at level 4, lavender at level 6, and bluebells at level 7. Each packet shows its bloom time and payout.
+- Open **Ground → Grass colors** and try a streak of honey, lagoon, or russet across the island. Drag to preview the tiles and total cost, then release to paint. The same brush works on paving.
+- In **Buildings → Decor**, preview a cedar bench, a songbird bath, or an amber lantern. After placing one, tap to turn it, move it, or sell it.
+- Three butterflies visit gardens that suit them. For a first sighting, move the starter daisy next to a sidewalk. Open the field guide from **Help** or the level button for hints.
+- Choose **Edit → Postcard** to frame the island. Pan and zoom, pick a border, and save a 4:3 PNG. On a phone, you can also press and hold the finished picture to save it.
+
+## Redecorating your island
 
 - Open **Ground → Land**, then tap adjoining water tiles. Land stays selected until you tap **Done** or pick another tool. Expand in any direction within a 13×13 island.
 - Long-press a pot and drag it to another grass tile. Dropping it somewhere invalid puts it back. You can also use **Edit → Move**. Houses and pines can move, too.
@@ -23,12 +31,16 @@ V2.1 preserves the opening balance already held in an existing cloud garden. Whe
 
 ## Development
 
+The game simulation and save format live in `game/scripts/garden.gd`. The browser entry point in `cloud/accounts.js` connects the account dialog to Godot. Work on sign-in methods in `account-providers.js`, device and cloud conflict handling in `garden-sync.js`, and Firestore transactions in `garden-records.js`. Wallet calculations live in `economy.js`. The server independently checks the resulting proof against `firestore.rules`.
+
 Open `game/project.godot` in Godot 4.7.2, or run these commands from the repository root with its web templates installed.
 
 ```sh
 godot --headless --path game --import
-godot --headless --path game --script tests/test_garden.gd -- "$(mktemp -d)"
-godot --headless --path game --script tests/test_expansion.gd
+for suite in game/tests/test_*.gd; do
+  godot --headless --path game --script "${suite#game/}" -- "$(mktemp -d)" || exit 1
+done
+node --test cloud/*.test.mjs tools/test-runtime-loader.cjs
 mkdir -p web
 godot --headless --path game --export-release Web ../web/index.html
 python3 tools/prepare_web.py web
@@ -37,4 +49,4 @@ NODE_PATH=/tmp/garden-tools/node_modules node tools/build-accounts.cjs web
 python3 -m http.server 8000 --directory web
 ```
 
-Open `http://localhost:8000`. For an offline, local-save desktop copy, run `python3 tools/standalone.py web Sprout-Idle-Garden.html`. The GitHub Actions workflow tests the game, migration and wallet rules, and publishes the tested export to the `gh-pages` branch. The V2.1 mobile profile compares a starter garden and a populated V2 island on the same mobile viewport in Chrome and WebKit.
+Open `http://localhost:8000`. For an offline, local-save desktop copy, run `python3 tools/standalone.py web Sprout-Idle-Garden.html`. The release workflow tests the game, private saves and wallet rules before publishing to `gh-pages`. Its phone-sized Chrome and WebKit tests cover both starter and populated islands. A separate Chrome benchmark measures cold and returning startup against the previous release.

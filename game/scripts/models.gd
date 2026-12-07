@@ -9,12 +9,17 @@ const GRASS_COLORS := {
 	"": ["88b394","94bda1","a0c4a9"],
 	"grass_rose": ["ce8e9d","d79aaa","e1a4ae"],
 	"grass_sage": ["869c6d","95a87e","a1b387"],
-	"grass_lavender": ["a28fb7","b19dc5","baabcb"]
+	"grass_lavender": ["a28fb7","b19dc5","baabcb"],
+	"grass_honey": ["c69c57","d2aa65","dfb877"],
+	"grass_lagoon": ["4d9188","5d9f92","6cab9b"],
+	"grass_russet": ["af6e54","bf7f61","ca8c69"]
 }
 const STONE_COLORS := {
 	"": ["dccdd8","d4c7d4","cbbccd"],
 	"path_brick": ["c68573","d09a87","b97566"],
-	"path_slate": ["8794a5","768799","95a5b3"]
+	"path_slate": ["8794a5","768799","95a5b3"],
+	"path_sandstone": ["e4c79e","d6b488","e0bf96"],
+	"path_seaglass": ["82b5ae","9ac9bf","72a59f"]
 }
 
 func _init() -> void:
@@ -217,7 +222,40 @@ func planter(p:Node3D,cell:Vector2i, species_value:Variant, level:=1) -> Node3D:
 		leaf.rotation.z=i*.44
 	var blossom:=group(plant,Vector3(0,.34,0))
 	blossom.rotation.x=.42
-	if species=="tulip":
+	if species=="poppy":
+		# Four broad petals overlap into a flared California poppy cup.
+		for i in 4:
+			var angle:=TAU*i/4+.36
+			var petal:=pebble(blossom,Vector3(sin(angle)*.076,.037,cos(angle)*.076),Vector3(.195,.052,.185),["ff912c","ffad3c"][i%2])
+			petal.rotation=Vector3(-.65,angle,0)
+		round_shape(blossom,Vector3(0,.056,0),Vector3(.084,.053,.084),"ec9028",.8,8)
+		for i in 5:
+			var angle:=TAU*i/5
+			pebble(blossom,Vector3(sin(angle)*.044,.082,cos(angle)*.044),Vector3(.025,.035,.025),"ffd352")
+	elif species=="lavender":
+		# Three narrow, staggered spikes read differently from a single round bloom.
+		blossom.rotation=Vector3.ZERO
+		for i in range(-1,2):
+			var sprig:=group(blossom,Vector3(i*.024,-.17,0))
+			sprig.rotation.z=-i*.47
+			var height:=.36 if i==0 else .28
+			round_shape(sprig,Vector3(0,height*.5,0),Vector3(.022,height,.022),"57786b",.65,6)
+			for ring in 4:
+				var radius:=.091-ring*.013
+				var bud:=round_shape(sprig,Vector3(0,height-.12+ring*.048,0),Vector3(radius,.065,radius),["8268b3","9973bc","b58fd2","d6addf"][ring],.57,6)
+				bud.rotation.y=ring*.69
+	elif species=="bluebell":
+		blossom.rotation=Vector3.ZERO
+		for i in 3:
+			var twig:=group(blossom,Vector3(0,i*.045-.015,0))
+			twig.rotation.y=TAU*i/3+.35
+			var neck:=round_shape(twig,Vector3(.054,.024,0),Vector3(.022,.126,.022),"5c815c",.8,6)
+			neck.rotation.z=-1.12
+			round_shape(twig,Vector3(.117,-.018,0),Vector3(.119,.117,.119),["577fc6","7c93de","608dd6"][i],.48,7)
+			for lobe in 5:
+				var angle:=TAU*lobe/5
+				pebble(twig,Vector3(.117+sin(angle)*.046,-.078,cos(angle)*.046),Vector3(.05,.043,.05),"a6bdee")
+	elif species=="tulip":
 		for i in 6:
 			var angle:=i*TAU/6
 			var petal:=pebble(blossom,Vector3(sin(angle)*.072,.04,cos(angle)*.072),Vector3(.113,.17,.106),["e6746c","f58d7e","de706f"][i%3])

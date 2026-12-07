@@ -91,6 +91,13 @@ func run() -> void:
 	game.reset_tool()
 	game._frame_camera()
 	coords("purchased",Vector2i(2,1),0)
+	game.hud._choose("postcard")
+	await settle_layout()
+	result.screens.postcard={}
+	for node in game.postcard.controls.find_children("*","Button",true,false):
+		var point:Vector2=node.get_global_rect().get_center().round()
+		result.screens.postcard[node.text]=[int(point.x),int(point.y)]
+	game.postcard.close()
 	result["legacy"]=fresh(game.now())
 	var loaded:bool=game.garden.decode(JSON.stringify(result.legacy))
 	if not loaded:
@@ -100,7 +107,6 @@ func run() -> void:
 	game.rebuild()
 	game.update_hud()
 	await settle_layout()
-	coords("mature_home",Garden.HOME,.55)
 	coords("mature_home",Garden.HOME,.6)
 	coords("mature_pansy",Vector2i(0,-2),.46)
 	coords("mature_empty",Vector2i(1,2),0)
@@ -118,6 +124,12 @@ func run() -> void:
 	await settle_layout()
 	result.screens.mature_buildings=screen()
 	press("Buildings")
+	await settle_layout()
+	for category in ["Seed packets","Decor"]:
+		game.hud._show_category(category)
+		await settle_layout()
+		result.screens[category]=screen()
+	game.hud._show_category("")
 	await settle_layout()
 	game.interact(Vector2i(0,-2))
 	await settle_layout()

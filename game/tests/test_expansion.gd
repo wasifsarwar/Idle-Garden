@@ -169,6 +169,7 @@ func _full_map() -> void:
 			if cell!=Garden.HOME:
 				large.pots[cell]=32503680018
 				large.kinds[cell]="sunflower"
+				large.seeds[cell]="bluebell"
 				large.upgrades[cell]=5
 	large.cents=Garden.MAX_MONEY
 	large.harvested=Garden.MAX_MONEY

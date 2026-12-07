@@ -213,6 +213,7 @@ async function main() {
     assert.deepEqual(restored.upgrades,[[0,-2,2]]);
     assert.ok(restored.pots.some(p=>p[3]==="tulip") && restored.pots.some(p=>p[3]==="sunflower"));
     console.log("Passed mature migration, both new species, upgrading, finishes, selling, moving across old bounds, cottage, avatar, and reopen.");
+    await require("./postcard-test.cjs")(page,choose,tap,fixture);
   } finally { await browser.close(); }
 }
 main().catch(err=>{console.error(err);process.exitCode=1;});

@@ -8,6 +8,32 @@ const fresh=()=>({cash:0,ground:[[-1,-1,"home"],[-1,0,"path"],[1,0,"grass"],[1,1
   flows:{harvest:0,idle:0,buy:0,upgrade:0,sell:0,reward:0},picks:{daisy:0,pansy:0,tulip:0,sunflower:0},
   active_seconds:0,away_windows:0,version:5});
 const save=(prior,d)=>makeGardenCheckpoint(prior,JSON.stringify(d),randomUUID(),TS);
+test("published wallets buy, rotate, move and sell decor through the existing asset proof",()=>{
+  const d=fresh();
+  d.cash=5000;
+  const original=save(null,d);
+  assert.equal(Object.hasOwn(original.wallet.stock,"decor"),false);
+  let cloud=original;
+  for (const [kind,price] of [["bench",600],["birdbath",1200],["lantern",1600]]) {
+    d.decor=[[1,1,kind,0]];
+    d.cash-=price;
+    d.flows.buy+=price;
+    cloud=save(cloud,d);
+    assert.equal(cloud.proof.assets,original.proof.assets+price);
+    d.decor=[[1,2,kind,3]];
+    cloud=save(cloud,d);
+    assert.deepEqual(JSON.parse(readGardenCheckpoint(cloud)).decor,d.decor);
+    d.decor=[];
+    d.cash+=price/2;
+    d.flows.sell+=price/2;
+    cloud=save(cloud,d);
+    assert.equal(cloud.proof.assets,original.proof.assets);
+  }
+  const device={...d,decor:[[1,1,"lantern",0]]};
+  const merged=JSON.parse(mergeWalletForLayout(cloud,JSON.stringify(device)));
+  assert.equal(merged.cash,d.cash-1600);
+  assert.equal(save(cloud,merged).wallet.cash,merged.cash);
+});
 test("new guest cap preserves layout and existing cloud migration preserves exact balance",()=>{
   const old={...fresh(),cash:11815584102};
   const normalized=JSON.parse(normalizeGuestOpening(JSON.stringify(old)));
