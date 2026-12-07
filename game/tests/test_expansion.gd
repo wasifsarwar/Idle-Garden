@@ -63,12 +63,38 @@ func _initialize() -> void:
 	bad=JSON.parse_string(before)
 	bad.flows.buy=-1
 	check(not copy.decode(JSON.stringify(bad)) and copy.encode()==before,"reject invalid wallet counters")
+	_legacy_versions()
 	_progression()
 	_wallet_edges()
 	_routes()
 	_full_map()
 	print("Expansion checks: ",failures," failures")
 	quit(1 if failures else 0)
+
+func _legacy_versions() -> void:
+	var data := {"version":1, "cash":12345, "harvests":9, "time":100,
+		"ground":[[-1,-1,"home"],[-1,0,"path"],[0,0,"grass"],[1,0,"grass"]],
+		"pots":[[0,0,107]], "goal_ready":true, "goal_claimed":true}
+	var garden := Garden.new()
+	for version in range(1, Garden.SaveCodec.VERSION + 1):
+		data.version = version
+		match version:
+			2: data.pots[0].append("pansy")
+			3: data.trees = [[1,0]]
+			4: data.ground.append([2,0,"cottage"])
+			5:
+				data.merge({"xp":26, "catalog":0, "active_seconds":9, "away_windows":1,
+					"flows":Garden.ZERO_FLOWS, "picks":Garden.ZERO_PICKS, "look":"feminine",
+					"pronouns":"she/her", "finishes":[[0,0,"grass_rose"]], "upgrades":[[0,0,2]]})
+			6:
+				data.seeds = [[0,0,"poppy"]]
+				data.visitors = 3
+		check(garden.decode(JSON.stringify(data)), "read save format %d" % version)
+		check(garden.cents==12345 and garden.harvested==9 and garden.pots[Vector2i.ZERO]==107,
+			"preserve wallet and timer from format %d" % version)
+		check(garden.xp==(26 if version>=5 else 9), "preserve or derive XP for format %d" % version)
+		var normalized := garden.encode()
+		check(garden.decode(normalized) and garden.encode()==normalized, "stable migrated format %d" % version)
 
 func _progression() -> void:
 	var g:=Garden.new()

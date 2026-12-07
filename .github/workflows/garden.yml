@@ -47,7 +47,7 @@ jobs:
         run: |
           set -euo pipefail
           npm install --prefix "$RUNNER_TEMP/wallet" --no-audit --no-fund firebase@11.10.0 firebase-tools@14.22.0
-          node --test cloud/*.test.mjs tools/test-runtime-loader.cjs
+          node --test cloud/*.test.mjs
           export NODE_PATH="$RUNNER_TEMP/wallet/node_modules"
           "$RUNNER_TEMP/wallet/node_modules/.bin/firebase" emulators:exec --project demo-sprout-garden --only auth,firestore 'node cloud/economy-rules-test.cjs'
   build:
@@ -77,16 +77,13 @@ jobs:
       - name: Test and export
         run: |
           set -euo pipefail
-          godot --headless --path game --import
-          for suite in game/tests/test_*.gd; do
-            echo "Running $suite"
-            timeout 120 godot --headless --path game --script "${suite#game/}" -- "$(mktemp -d)" 2>&1 | tee "$RUNNER_TEMP/garden-test.log"
-            if grep -q 'SCRIPT ERROR:' "$RUNNER_TEMP/garden-test.log"; then exit 1; fi
-          done
+          python3 tools/test_web_export.py
+          python3 tools/check-game.py
           mkdir -p web
           godot --headless --path game --export-release Web ../web/index.html
           test -s web/index.wasm && test -s web/index.pck
           python3 tools/prepare_web.py web
+          GARDEN_RUNTIME_EXPORT=web node --test tools/test-runtime-loader.cjs
       - name: Bundle the account client
         run: |
           npm install --prefix "$RUNNER_TEMP/garden-build" --no-audit --no-fund firebase@11.10.0 esbuild@0.25.12
@@ -101,7 +98,7 @@ jobs:
           godot --headless --path "$RUNNER_TEMP/baseline-source/game" --script "$PWD/tools/profile-layout.gd" -- "$(mktemp -d)" "$PWD/profile/baseline.json"
           godot --headless --path game --script "$PWD/tools/profile-layout.gd" -- "$(mktemp -d)" "$PWD/profile/candidate.json"
           godot --headless --path game --script tests/mobile_fixture.gd -- "$(mktemp -d)" "$PWD/profile/controls.json"
-          cp tools/profile-mobile.cjs tools/profile-startup.cjs profile/
+          cp tools/profile-mobile.cjs tools/profile-startup.cjs tools/browser-harness.cjs profile/
           test -s profile/baseline.json && test -s profile/candidate.json
       - uses: actions/upload-artifact@v4
         with:

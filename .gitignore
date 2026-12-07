@@ -2,3 +2,4 @@
 game/.godot/
 web/
 *.zip
+__pycache__/

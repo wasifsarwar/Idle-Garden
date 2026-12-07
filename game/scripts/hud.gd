@@ -1,6 +1,6 @@
 extends CanvasLayer
 
-const ToolIcon = preload("res://scripts/tool_icon.gd")
+const GardenCatalog = preload("res://scripts/garden_catalog.gd")
 const Models = preload("res://scripts/models.gd")
 const ButterflyGuide = preload("res://scripts/butterflies.gd")
 const Furnishings = preload("res://scripts/furnishings.gd")
@@ -20,40 +20,12 @@ const NO_CELL := Vector2i(-1000,-1000)
 # Keep touch targets in place while a freshly opened scroll area lays out its
 # wrapped labels. Smaller viewports scroll the body beneath the fixed heading.
 const SHEET_HEIGHTS := {"flower":244,"avatar":420,"remove":235,"progress":280,"guide":370,"help":420}
-const CATEGORIES := {
-	"Edit": ["move","inspect","remove","avatar","postcard"],
-	"Ground": ["land","path","Grass colors","Paving finishes"],
-	"Grass colors": ["grass_rose","grass_sage","grass_lavender","grass_honey","grass_lagoon","grass_russet"],
-	"Paving finishes": ["path_brick","path_slate","path_sandstone","path_seaglass"],
-	"Flowers": ["pot","pansy","tulip","sunflower","Seed packets"],
-	"Seed packets": ["poppy","lavender","bluebell"],
-	"Buildings": ["cottage","pine","Decor"],
-	"Decor": ["bench","birdbath","lantern"]
-}
-const CATEGORY_PARENT := {"Grass colors":"Ground","Paving finishes":"Ground","Seed packets":"Flowers","Decor":"Buildings"}
-const CAPTIONS := {
-	"bench":"Cedar bench","birdbath":"Songbird bath","lantern":"Amber lantern",
-	"move":"Move", "inspect":"Inspect", "remove":"Remove", "avatar":"Gardener", "postcard":"Postcard",
-	"land":"Land", "path":"Sidewalk", "pot":"Daisy", "pansy":"Pansy", "tulip":"Tulip",
-	"poppy":"California poppy","lavender":"Lavender","bluebell":"Bluebell",
-	"sunflower":"Sunflower", "pine":"Pine", "cottage":"Cottage", "grass_rose":"Rose grass",
-	"grass_sage":"Sage grass", "grass_lavender":"Lavender grass", "path_brick":"Brick",
-	"path_slate":"Slate", "grass_honey":"Honey grass", "grass_lagoon":"Lagoon grass",
-	"grass_russet":"Russet grass", "path_sandstone":"Sandstone", "path_seaglass":"Sea glass"
-}
-const LOCK_HINT := {
-	"pansy":"Claim reward + own two pots", "pine":"Grow a pansy or poppy", "cottage":"Plant a pine",
-	"tulip":"Garden level 3","poppy":"Garden level 4","sunflower":"Garden level 5",
-	"lavender":"Garden level 6","bluebell":"Garden level 7"
-}
-
 var ui := Control.new()
 var frame := Control.new()
 var footer := VBoxContainer.new()
 var header := HBoxContainer.new()
 var wallet: Label
 var income: Label
-var catalog_signature := ""
 var level_button: Button
 var help_button: Button
 var save_button: Button
@@ -70,15 +42,10 @@ var active_label: Label
 var done_button: Button
 var place_decor_button: Button
 var has_decor_preview:=false
-var shelf := PanelContainer.new()
-var shelf_title: Label
-var shelf_progress: Label
-var shelf_back: Button
-var categories := {}
-var category_grids := {}
-var tools := {}
-var tool_captions := {}
-var bar := GridContainer.new()
+var catalog := GardenCatalog.new()
+var categories: Dictionary = catalog.category_buttons
+var tools: Dictionary = catalog.item_buttons
+var tool_captions: Dictionary = catalog.item_labels
 var modal := PanelContainer.new()
 var backup_text := TextEdit.new()
 var feedback: Label
@@ -167,7 +134,10 @@ func _ready() -> void:
 	_build_status()
 	_build_goal()
 	_build_active()
-	_build_catalog()
+	catalog.category_pressed.connect(_toggle_category)
+	catalog.back_pressed.connect(_leave_category)
+	catalog.item_pressed.connect(_choose)
+	catalog.build(footer,self)
 	_build_sheet()
 	_build_backup()
 	footer.minimum_size_changed.connect(layout,CONNECT_DEFERRED)
@@ -279,100 +249,24 @@ func _build_active() -> void:
 	actions.add_child(done_button)
 	active_row.hide()
 
-func _build_catalog() -> void:
-	footer.add_child(shelf)
-	shelf.add_theme_stylebox_override("panel",style(PAPER,15,LINE))
-	var content := VBoxContainer.new()
-	content.add_theme_constant_override("separation",5)
-	shelf.add_child(content)
-	var row := HBoxContainer.new()
-	content.add_child(row)
-	shelf_title = label("",18)
-	shelf_title.add_theme_font_override("font",serif)
-	shelf_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(shelf_title)
-	shelf_back = button("Close",_leave_category)
-	row.add_child(shelf_back)
-	shelf_progress = wrap_label("",13,LEAF)
-	content.add_child(shelf_progress)
-	for group_name: String in CATEGORIES:
-		var grid := GridContainer.new()
-		grid.columns = 2
-		grid.add_theme_constant_override("h_separation",5)
-		grid.add_theme_constant_override("v_separation",4)
-		content.add_child(grid)
-		category_grids[group_name] = grid
-		for key: String in CATEGORIES[group_name]:
-			var b := button("",_choose.bind(key))
-			b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			b.custom_minimum_size.y = 49
-			grid.add_child(b)
-			var inside := HBoxContainer.new()
-			b.add_child(inside)
-			inside.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-			inside.offset_left = 7
-			inside.offset_right = -4
-			inside.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			var icon := ToolIcon.new()
-			icon.tool = key
-			inside.add_child(icon)
-			var title := wrap_label(CAPTIONS.get(key,key),12)
-			title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			inside.add_child(title)
-			tools[key] = b
-			tool_captions[key] = title
-		grid.hide()
-	shelf.hide()
-	bar.columns = 4
-	bar.add_theme_constant_override("h_separation",4)
-	footer.add_child(bar)
-	for group_name: String in ["Edit","Ground","Flowers","Buildings"]:
-		var b := button("",_toggle_category.bind(group_name))
-		b.accessibility_name = group_name
-		b.tooltip_text = group_name
-		b.custom_minimum_size.y = 52
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		bar.add_child(b)
-		categories[group_name] = b
-		var stack := VBoxContainer.new()
-		b.add_child(stack)
-		stack.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		stack.alignment = BoxContainer.ALIGNMENT_CENTER
-		stack.add_theme_constant_override("separation",0)
-		var icon := ToolIcon.new()
-		icon.tool = group_name
-		stack.add_child(icon)
-		var nameplate := label(group_name,12)
-		nameplate.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		stack.add_child(nameplate)
-
 func _toggle_category(group_name: String) -> void:
 	_show_category("" if open_category == group_name else group_name)
 	if not current_mode.is_empty() and open_category != "Edit":
 		tool_selected.emit("")
 
 func _leave_category() -> void:
-	_show_category(CATEGORY_PARENT.get(open_category,""))
+	_show_category(GardenCatalog.CATEGORY_PARENT.get(open_category,""))
 
 func _show_category(group_name: String) -> void:
 	open_category = group_name
-	shelf.visible = not group_name.is_empty()
-	shelf_title.text = group_name
-	shelf_back.text = "Back" if CATEGORY_PARENT.has(group_name) else "Close"
-	shelf_progress.visible = group_name == "Flowers"
-	for key: String in category_grids:
-		category_grids[key].visible = key == group_name
-	var parent: String = CATEGORY_PARENT.get(group_name,group_name)
-	for key: String in categories:
-		categories[key].add_theme_stylebox_override("normal",style(Color("#d6cde4") if key==parent else PAPER,12,LINE))
+	catalog.show_category(group_name)
 	if group_name != "":
 		inspect_shortcut.hide()
 	_update_prompts()
 	layout()
 
 func _choose(key: String) -> void:
-	if CATEGORY_PARENT.has(key):
+	if GardenCatalog.CATEGORY_PARENT.has(key):
 		_show_category(key)
 		return
 	_show_category("")
@@ -387,28 +281,10 @@ func set_garden(state) -> void:
 	garden = state
 	var level: int = garden.garden_level()
 	var progress := _progress_text()
-	if shelf_progress.text != progress:
+	if level_button.tooltip_text != progress:
 		level_button.text = "Level %d" % level
 		level_button.tooltip_text = progress
-		shelf_progress.text = progress
-	# Purchases and species unlocks can change within a level. Update the shelf
-	# only when its price or availability changes, not on each idle income tick.
-	var signature := "%d/%d/%d/%d" % [level,int(garden.unlocked("pansy")),int(garden.unlocked("pine")),int(garden.unlocked("cottage"))]
-	if signature != catalog_signature:
-		catalog_signature = signature
-		for key: String in tools:
-			var caption: String = CAPTIONS.get(key,key)
-			var available := true
-			if garden.PRICES.has(key):
-				available = garden.unlocked(key)
-				caption += "  " + _money(garden.PRICES[key])
-				if not available: caption += "\n" + String(LOCK_HINT.get(key,"Locked"))
-				elif garden.SEEDS.has(key):
-					var packet:Dictionary=garden.SEEDS[key]
-					caption+="\n%ds · %s per bloom" % [packet.seconds,_money(garden.SPECIES[packet.family].amount)]
-			tools[key].disabled = not available
-			tools[key].accessibility_name = caption.replace("\n",", ")
-			tool_captions[key].text = caption
+	catalog.update_garden(state,level,progress,_money)
 	if sheet_mode == "flower":
 		_refresh_flower(int(Time.get_unix_time_from_system()))
 
@@ -749,7 +625,7 @@ func display(mode: String,money: int,rate: int,heading: String,detail: String,co
 	help_heading = heading
 	help_details = detail
 	current_mode = mode
-	active_label.text = CAPTIONS.get(mode,mode)
+	active_label.text = GardenCatalog.CAPTIONS.get(mode,mode)
 	place_decor_button.visible=Furnishings.NAMES.has(mode) and has_decor_preview
 	if place_decor_button.visible:
 		place_decor_button.text="Place "+_money(garden.PRICES[mode])
@@ -764,9 +640,9 @@ func display(mode: String,money: int,rate: int,heading: String,detail: String,co
 			if Furnishings.NAMES.has(mode):
 				active_label.text=Furnishings.NAMES[mode] if has_decor_preview else "%s · Tap grass to preview" % Furnishings.NAMES[mode]
 			elif mode.begins_with("grass_") or mode.begins_with("path_"):
-				active_label.text = "%s · %s" % [CAPTIONS.get(mode,mode),detail]
+				active_label.text = "%s · %s" % [GardenCatalog.CAPTIONS.get(mode,mode),detail]
 			elif garden != null and garden.PRICES.has(mode):
-				active_label.text = "%s · %s" % [CAPTIONS.get(mode,mode),_money(garden.PRICES[mode])]
+				active_label.text = "%s · %s" % [GardenCatalog.CAPTIONS.get(mode,mode),_money(garden.PRICES[mode])]
 	task.text = "Path reward" if collectible else heading
 	hint.text = detail
 	hint.visible = not collectible

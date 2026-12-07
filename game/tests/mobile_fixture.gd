@@ -8,9 +8,12 @@ var result := {"screens":{},"world":{}}
 func _initialize() -> void:
 	call_deferred("run")
 
-func screen() -> Dictionary:
+func active_hud() -> Node:
+	return game.hud.overlay if game.hud.overlay.visible else game.hud.frame
+
+func screen(container:Node=null) -> Dictionary:
 	var buttons:={}
-	var active:Node=game.hud.overlay if game.hud.overlay.visible else game.hud.frame
+	var active := container if container else active_hud()
 	for node in active.find_children("*","BaseButton",true,false):
 		var b:=node as BaseButton
 		if not b.is_visible_in_tree(): continue
@@ -22,8 +25,7 @@ func screen() -> Dictionary:
 	return buttons
 
 func press(caption:String) -> bool:
-	var active:Node=game.hud.overlay if game.hud.overlay.visible else game.hud.frame
-	for node in active.find_children("*","Button",true,false):
+	for node in active_hud().find_children("*","Button",true,false):
 		var b:=node as Button
 		if b.is_visible_in_tree() and not b.disabled:
 			if b.text.begins_with(caption) or b.accessibility_name.begins_with(caption):
@@ -93,10 +95,7 @@ func run() -> void:
 	coords("purchased",Vector2i(2,1),0)
 	game.hud._choose("postcard")
 	await settle_layout()
-	result.screens.postcard={}
-	for node in game.postcard.controls.find_children("*","Button",true,false):
-		var point:Vector2=node.get_global_rect().get_center().round()
-		result.screens.postcard[node.text]=[int(point.x),int(point.y)]
+	result.screens.postcard=screen(game.postcard.controls)
 	game.postcard.close()
 	result["legacy"]=fresh(game.now())
 	var loaded:bool=game.garden.decode(JSON.stringify(result.legacy))

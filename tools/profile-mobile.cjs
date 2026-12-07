@@ -3,69 +3,27 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const {chromium,webkit} = require("playwright");
 const [engine, directory, baseUrl] = process.argv.slice(2);
-const pause = ms => new Promise(resolve=>setTimeout(resolve,ms));
+const {setTimeout: pause} = require("node:timers/promises");
+const {phone, openGame, installGuestGarden, waitForGarden} = require("./browser-harness.cjs");
 
-async function slots(page,replacement) {
-  return page.evaluate(async raw=>{
-    // The test profile owns this isolated origin's local guest storage.
-    const names = typeof indexedDB.databases === "function" ? (await indexedDB.databases()).map(d=>d.name) : ["/userfs"];
-    for(const name of names) {
-      const db=await new Promise((ok,fail)=>{const r=indexedDB.open(name);r.onsuccess=()=>ok(r.result);r.onerror=()=>fail(r.error);});
-      if(!db.objectStoreNames.contains("FILE_DATA")) {db.close(); continue;}
-      let latest;
-      await new Promise((ok,fail)=>{
-        const tx=db.transaction("FILE_DATA",raw?"readwrite":"readonly");
-        tx.oncomplete=ok;tx.onerror=()=>fail(tx.error);tx.onabort=()=>fail(tx.error);
-        const req=tx.objectStore("FILE_DATA").openCursor();
-        req.onsuccess=()=>{
-          const c=req.result;
-          if(!c) return;
-          if(/\/sprout-idle-garden-[01]\.json$/.test(c.key) && !String(c.key).includes("account-")) {
-            const row=c.value;
-            const envelope=JSON.parse(new TextDecoder().decode(row.contents));
-            if(!latest || latest.revision<envelope.revision) latest=envelope;
-            if(raw) {
-              envelope.garden=JSON.stringify(raw);
-              row.contents=new TextEncoder().encode(JSON.stringify(envelope));
-              row.timestamp=new Date();
-              c.update(row);
-            }
-          }
-          c.continue();
-        };
-      });
-      db.close();
-      if(latest) return JSON.parse(latest.garden);
-    }
-    return null;
-  },replacement);
+// Keep storage checks outside the frame timing samples.
+function checkSave(page, accepts, label) {
+  return waitForGarden(page, accepts, label, {timeoutMs: 13750, intervalMs: 250});
 }
-async function checkSave(page,ok,what) {
-  let last;
-  for(let i=0;i<55;i++) {
-    last=await slots(page);
-    if(last && ok(last)) return last;
-    await pause(250);
-  }
-  throw Error("Mobile profile could not confirm "+what+"; pots="+JSON.stringify(last?.pots));
-}
-async function boot(page,url) {
-  await page.goto(url);
-  await page.locator("#splash").waitFor({state:"hidden",timeout:90000});
-}
+
 async function measure(browser,version,size,fixture) {
-  const context=await browser.newContext({viewport:{width:420,height:760},hasTouch:true,deviceScaleFactor:1});
+  const context=await browser.newContext(phone);
   try {
     const url=baseUrl+"/"+version+"/";
     const page=await context.newPage();
-    await boot(page,url);
+    await openGame(page,url);
     await checkSave(page,()=>true,"guest slot");
     await page.goto(baseUrl+"/fixture.html"); // Release the Godot write lock before seeding.
     const raw=fixture.save;
     raw.time=Math.floor(Date.now()/1000);
     raw.pots.forEach(p=>p[2]=raw.time+300);
-    assert.ok(await slots(page,raw));
-    await boot(page,url);
+    await installGuestGarden(page,raw);
+    await openGame(page,url);
     await checkSave(page,g=>g.ground.length===raw.ground.length,"fixture");
     await page.evaluate(()=>{
       window.gardenPerf={frames:[],input:[]};
@@ -111,7 +69,7 @@ async function measure(browser,version,size,fixture) {
 // authorized hostname for Firebase Authentication. Every profile here is disposable.
 async function verifyAccountRecovery(browser) {
   const appUrl="https://wasifsarwar.github.io/Idle-Garden/";
-  const context=await browser.newContext({viewport:{width:420,height:760},hasTouch:true,deviceScaleFactor:1});
+  const context=await browser.newContext(phone);
   try {
     await context.route(appUrl+"**",async route=>{
       const requested=new URL(route.request().url());
@@ -136,7 +94,7 @@ async function verifyAccountRecovery(browser) {
       },true);
     },{appUrl});
     const page=await context.newPage();
-    await boot(page,appUrl);
+    await openGame(page,appUrl);
     await checkSave(page,()=>true,"initial local garden for sign-in test");
     const fixture=JSON.parse(fs.readFileSync(directory+"/controls.json","utf8"));
     await page.touchscreen.tap(...fixture.screens.opening.Save);

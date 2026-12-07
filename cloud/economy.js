@@ -8,70 +8,103 @@ const FLOWERS = {
 };
 const SPECIES = Object.keys(FLOWERS);
 const FLOW = ["harvest", "idle", "buy", "upgrade", "sell", "reward"];
-const DECOR_PRICE = new Map([["bench",600],["birdbath",1200],["lantern",1600]]);
-const MAX_FLOWER_UNITS = 13*13*5;
-const MAX_IDLE_RATE = MAX_FLOWER_UNITS*8;
+const DECOR_PRICE = new Map([["bench", 600], ["birdbath", 1200], ["lantern", 1600]]);
+const MAX_FLOWER_UNITS = 13 * 13 * 5;
+const MAX_IDLE_RATE = MAX_FLOWER_UNITS * 8;
 const MAX_MONEY = 9_000_000_000_000;
-export const GUEST_OPENING_LIMIT = 10000;
-const zero = keys => Object.fromEntries(keys.map(k=>[k,0]));
-const accountingError = (message) => Object.assign(new Error(message),{code:"garden/cash-mismatch"});
+export const GUEST_OPENING_LIMIT = 10_000;
+
+const zero = keys => Object.fromEntries(keys.map(key => [key, 0]));
+const accountingError = message => Object.assign(new Error(message), {code: "garden/cash-mismatch"});
 
 function tally(data, keys) {
-  const result={};
+  const result = {};
   for (const key of keys) {
-    const value=data?.[key] ?? 0;
+    const value = data?.[key] ?? 0;
     if (!Number.isSafeInteger(value) || value < 0) throw accountingError("Invalid garden earnings record.");
-    result[key]=value;
+    result[key] = value;
   }
   return result;
 }
-function layout(data) {
-  const levels=new Map((data.upgrades || []).map(([x,z,n])=>[x+","+z,n]));
-  const stock=Object.fromEntries(SPECIES.map(k=>[k,[0,0,0]]));
-  for(const [x,z,,name="daisy"] of data.pots) {
-    const level=levels.get(x+","+z) || 1;
-    if (!Object.hasOwn(FLOWERS, name) || !Number.isInteger(level) || level < 1 || level > 5)
+
+function layout(garden) {
+  const upgrades = new Map((garden.upgrades || []).map(([x, z, level]) => [x + "," + z, level]));
+  // Firestore stores [pot count, total levels, value in half-price units] for each family.
+  const stock = Object.fromEntries(SPECIES.map(family => [family, [0, 0, 0]]));
+  for (const [x, z, , family = "daisy"] of garden.pots) {
+    const level = upgrades.get(x + "," + z) || 1;
+    if (!Object.hasOwn(FLOWERS, family) || !Number.isInteger(level) || level < 1 || level > 5) {
       throw accountingError("Unknown flower or upgrade in this garden.");
-    const bucket=stock[name];
-    bucket[0]++; bucket[1]+=level; bucket[2]+=2+(level*(level-1))/2;
+    }
+    const familyStock = stock[family];
+    familyStock[0]++;
+    familyStock[1] += level;
+    familyStock[2] += 2 + (level * (level - 1)) / 2;
   }
-  stock.pines=(data.trees || []).length;
-  stock.land=data.ground.length;
-  stock.paths=data.ground.filter(r=>r[2]==="path").length;
-  stock.cottages=data.ground.filter(r=>r[2]==="cottage").length;
+
+  stock.pines = (garden.trees || []).length;
+  stock.land = garden.ground.length;
+  stock.paths = 0;
+  stock.cottages = 0;
+  for (const tile of garden.ground) {
+    if (tile[2] === "path") stock.paths++;
+    if (tile[2] === "cottage") stock.cottages++;
+  }
+
   // Omit the field for an unfurnished garden so previously verified wallets compare identically.
-  if (data.decor?.length) {
-    stock.decor=0;
-    for (const [, , kind] of data.decor) {
+  if (garden.decor?.length) {
+    stock.decor = 0;
+    for (const [, , kind] of garden.decor) {
       if (!DECOR_PRICE.has(kind)) throw accountingError("Unknown garden furnishing.");
-      stock.decor+=DECOR_PRICE.get(kind);
+      stock.decor += DECOR_PRICE.get(kind);
     }
   }
   return stock;
 }
-function assetValue(s) {
-  return 400*s.land+200*s.paths+1800*s.pines+3600*s.cottages+(s.decor || 0)+
-    SPECIES.reduce((value, family) => value + s[family][2] * FLOWERS[family].price / 2, 0);
+
+function assetValue(stock) {
+  const flowers = SPECIES.reduce((value, family) => value + stock[family][2] * FLOWERS[family].price / 2, 0);
+  return 400 * stock.land + 200 * stock.paths + 1800 * stock.pines + 3600 * stock.cottages + (stock.decor || 0) + flowers;
 }
-function units(s) {return SPECIES.reduce((n,k)=>n+s[k][1],0);}
-function rate(s) {return s.pines*2+SPECIES.reduce((income, family) => income + s[family][1] * FLOWERS[family].idleRate, 0);}
-function burst(s) {return SPECIES.reduce((seconds, family) => seconds + s[family][1] * FLOWERS[family].fastestBloom, 0);}
-function net(f) {return f.idle+f.harvest+f.reward+f.sell-f.buy-f.upgrade;}
+
+function units(stock) {
+  return SPECIES.reduce((total, family) => total + stock[family][1], 0);
+}
+
+function rate(stock) {
+  return stock.pines * 2 + SPECIES.reduce((total, family) => total + stock[family][1] * FLOWERS[family].idleRate, 0);
+}
+
+function burst(stock) {
+  return SPECIES.reduce((total, family) => total + stock[family][1] * FLOWERS[family].fastestBloom, 0);
+}
+
+function net(flow) {
+  return flow.idle + flow.harvest + flow.reward + flow.sell - flow.buy - flow.upgrade;
+}
+
 function parse(raw) {
-  if (typeof raw!=="string" || raw.length>24000) throw accountingError("Invalid garden save size.");
-  const d=JSON.parse(raw);
-  if(!Number.isSafeInteger(d.cash) || d.cash<0 || d.cash>MAX_MONEY ||
-    !Number.isSafeInteger(d.time) || !Array.isArray(d.ground) || !Array.isArray(d.pots))
+  if (typeof raw !== "string" || raw.length > 24000) throw accountingError("Invalid garden save size.");
+  const garden = JSON.parse(raw);
+  if (!Number.isSafeInteger(garden.cash) || garden.cash < 0 || garden.cash > MAX_MONEY ||
+      !Number.isSafeInteger(garden.time) || !Array.isArray(garden.ground) || !Array.isArray(garden.pots)) {
     throw accountingError("Invalid garden save.");
-  return d;
+  }
+  return garden;
 }
-// Canonical first field lets Firestore bind the serialized cash to the structured balance.
-function encode(data) {return JSON.stringify({cash:data.cash,...data});}
-function equal(a,b) {
-  if(a===b)return true;
-  if(!a || !b || typeof a!=="object" || typeof b!=="object")return false;
-  return Object.keys(a).length===Object.keys(b).length && Object.keys(a).every(k=>equal(a[k],b[k]));
+
+// Firestore checks the opening cash field against the structured balance.
+function encode(garden) {
+  return JSON.stringify({cash: garden.cash, ...garden});
 }
+
+function equal(left, right) {
+  if (left === right) return true;
+  if (!left || !right || typeof left !== "object" || typeof right !== "object") return false;
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every(key => equal(left[key], right[key]));
+}
+
 function resetGuestEarnings(garden) {
   garden.cash = Math.min(garden.cash, GUEST_OPENING_LIMIT);
   garden.flows = zero(FLOW);
@@ -85,45 +118,65 @@ export function normalizeGuestOpening(raw) {
   resetGuestEarnings(garden);
   return encode(garden);
 }
+
 // Project the detailed game state into a small Firestore certificate. Rules can validate
 // this in one atomic document under their 1,000-expression limit. On load, recompute the
 // complete projection so a layout or detailed wallet inconsistent with it cannot open.
-function certificate(w) {
-  const s=w.stock, f=w.flow;
-  const units=SPECIES.map(k=>s[k][1]);
-  return {cash:w.cash,spent:f.buy+f.upgrade,idle:f.idle,paid:f.harvest,sold:f.sell,reward:f.reward,
-    picks:SPECIES.map(k=>w.picks[k]),units,slots:units.reduce((a,b)=>a+b,0),
-    assets:assetValue(s),rate:rate(s),
-    reserve:w.reserve,claimed:w.claimed,at:w.at,origin:w.origin,
-    started:w.started,active:w.active,away:w.away};
+function certificate(wallet) {
+  const {stock, flow} = wallet;
+  const units = SPECIES.map(family => stock[family][1]);
+  return {
+    cash: wallet.cash, spent: flow.buy + flow.upgrade, idle: flow.idle, paid: flow.harvest,
+    sold: flow.sell, reward: flow.reward, picks: SPECIES.map(family => wallet.picks[family]),
+    units, slots: units.reduce((sum, count) => sum + count, 0),
+    assets: assetValue(stock), rate: rate(stock), reserve: wallet.reserve, claimed: wallet.claimed,
+    at: wallet.at, origin: wallet.origin, started: wallet.started, active: wallet.active, away: wallet.away
+  };
 }
-function changes(a,b) {
-  return {spend:b.spent-a.spent,idle:b.idle-a.idle,pay:b.paid-a.paid,sell:b.sold-a.sold,
-    prize:b.reward-a.reward,picks:b.picks.map((n,i)=>n-a.picks[i]),dt:b.at-a.at,
-    active:b.active-a.active,away:b.away-a.away};
+
+function changes(previous, next) {
+  return {
+    spend: next.spent - previous.spent, idle: next.idle - previous.idle,
+    pay: next.paid - previous.paid, sell: next.sold - previous.sold, prize: next.reward - previous.reward,
+    picks: next.picks.map((count, index) => count - previous.picks[index]), dt: next.at - previous.at,
+    active: next.active - previous.active, away: next.away - previous.away
+  };
 }
-function envelope(record,wallet,raw,mutation,updatedAt) {
-  const proof=certificate(wallet);
-  return {revision:(record?.revision||0)+1,snapshot:raw,wallet,proof,
-    delta:record?.proof?changes(record.proof,proof):null,mutation,updatedAt};
+
+function envelope(record, wallet, raw, mutation, updatedAt) {
+  const proof = certificate(wallet);
+  return {
+    revision: (record?.revision || 0) + 1, snapshot: raw, wallet, proof,
+    delta: record?.proof ? changes(record.proof, proof) : null, mutation, updatedAt
+  };
 }
+
 export function readGardenCheckpoint(record) {
-  if(!record?.wallet) {
-    if(record?.proof) throw accountingError("The cloud wallet is incomplete.");
+  if (!record?.wallet) {
+    if (record?.proof) throw accountingError("The cloud wallet is incomplete.");
     return record.snapshot;
   }
-  const d=parse(record.snapshot),w=record.wallet;
-  if(!equal(certificate(w),record.proof) || d.cash!==w.cash || d.time!==w.at || d.goal_claimed!==w.claimed || (d.active_seconds || 0)!==w.active || (d.away_windows || 0)!==w.away ||
-    !equal(layout(d),w.stock) || !equal(tally(d.flows,FLOW),w.flow) || !equal(tally(d.picks,SPECIES),w.picks))
-    throw accountingError("The cloud garden does not match its verified wallet.");
+  const garden = parse(record.snapshot);
+  const wallet = record.wallet;
+  const matches = equal(certificate(wallet), record.proof) &&
+    garden.cash === wallet.cash && garden.time === wallet.at && garden.goal_claimed === wallet.claimed &&
+    (garden.active_seconds || 0) === wallet.active && (garden.away_windows || 0) === wallet.away &&
+    equal(layout(garden), wallet.stock) && equal(tally(garden.flows, FLOW), wallet.flow) &&
+    equal(tally(garden.picks, SPECIES), wallet.picks);
+  if (!matches) throw accountingError("The cloud garden does not match its verified wallet.");
   return record.snapshot;
 }
-function opening(d,stamp) {
-  const stock=layout(d);
-  return {cash:d.cash,stock,flow:tally(d.flows,FLOW),picks:tally(d.picks,SPECIES),
-    credit:Object.fromEntries(SPECIES.map(family => [family, stock[family][1] * FLOWERS[family].fastestBloom])),
-    reserve:burst(stock),at:d.time,origin:d.time,started:stamp,claimed:d.goal_claimed,active:d.active_seconds||0,away:d.away_windows||0};
+
+function opening(garden, stamp) {
+  const stock = layout(garden);
+  const credit = Object.fromEntries(SPECIES.map(family => [family, stock[family][1] * FLOWERS[family].fastestBloom]));
+  return {
+    cash: garden.cash, stock, flow: tally(garden.flows, FLOW), picks: tally(garden.picks, SPECIES), credit,
+    reserve: burst(stock), at: garden.time, origin: garden.time, started: stamp,
+    claimed: garden.goal_claimed, active: garden.active_seconds || 0, away: garden.away_windows || 0
+  };
 }
+
 // A checkpoint may include buying, harvesting and selling the same pot. Spending bounds
 // the capacity we could have used between the two saved layouts.
 function harvestAllowance(previous, stock, flow, picks, elapsed, spent) {
@@ -209,57 +262,75 @@ function accountStep(previous, garden) {
   return {...previous, cash: garden.cash, stock, flow, picks, credit, reserve,
     at: garden.time, claimed: garden.goal_claimed, active, away};
 }
-export function makeGardenCheckpoint(record,raw,mutation,stamp) {
-  const d=parse(raw);
-  let wallet;
-  if(record?.wallet) {
-    wallet=accountStep(record.wallet,d);
-  } else if(record) {
-    // Anchor migration to money already stored by the previous release. Local v4 copies
-    // carry no verifiable incremental earnings; the original guest/device save remains intact.
-    const prior=parse(record.snapshot);
-    wallet=opening(prior,record.updatedAt ?? stamp);
-    wallet.legacyCash=prior.cash;
-    // Pin the old snapshot byte-for-byte before the game upgrades it or applies away
-    // earnings. Old server commit time anchors the first absence across the upgrade.
-    return envelope(record,wallet,record.snapshot,mutation,stamp);
-  } else {
-    // A new owner may arrive with guest play but no previous trusted history.
-    // Guest onboarding already reset counters before switching to this account.
-    resetGuestEarnings(d);
-    wallet=opening(d,stamp);
+
+export function makeGardenCheckpoint(record, raw, mutation, stamp) {
+  const garden = parse(raw);
+  if (record?.wallet) {
+    const wallet = accountStep(record.wallet, garden);
+    return envelope(record, wallet, encode(garden), mutation, stamp);
   }
-  return envelope(record,wallet,encode(d),mutation,stamp);
+  if (record) {
+    // Promote the stored snapshot byte-for-byte. Its server timestamp anchors the first absence.
+    const previous = parse(record.snapshot);
+    const wallet = opening(previous, record.updatedAt ?? stamp);
+    wallet.legacyCash = previous.cash;
+    return envelope(record, wallet, record.snapshot, mutation, stamp);
+  }
+
+  resetGuestEarnings(garden);
+  return envelope(null, opening(garden, stamp), encode(garden), mutation, stamp);
 }
-export function mergeWalletForLayout(record,deviceRaw) {
-  const cloud=parse(readGardenCheckpoint(record)), local=parse(deviceRaw);
+
+export function mergeWalletForLayout(record, deviceRaw) {
+  const cloud = parse(readGardenCheckpoint(record));
+  const local = parse(deviceRaw);
   const deviceClaimedReward = local.goal_claimed;
-  const localStock=layout(local),cloudStock=layout(cloud);
-  const extraAssets=Math.max(0,assetValue(localStock)-assetValue(cloudStock),
-    400*(units(localStock)-units(cloudStock)),100*(rate(localStock)-rate(cloudStock)));
-  if(extraAssets>cloud.cash) throw accountingError("This layout costs more than the cloud balance can cover. Open the cloud garden to continue.");
-  local.flows=tally(cloud.flows,FLOW); local.flows.buy+=extraAssets;
-  local.picks=tally(cloud.picks,SPECIES);
-  local.active_seconds=cloud.active_seconds||0; local.away_windows=cloud.away_windows||0;
-  local.cash=cloud.cash-extraAssets;
-  local.goal_claimed=cloud.goal_claimed; local.goal_ready=cloud.goal_ready || local.goal_ready;
-  // Honor a legitimate, once-only pending reward selected during conflict resolution.
-  if (!cloud.goal_claimed && deviceClaimedReward && local.goal_ready) {
-    const reward=Math.min(1000,MAX_MONEY-local.cash);
-    local.goal_claimed=true; local.cash+=reward; local.flows.reward+=reward;
+  const localStock = layout(local);
+  const cloudStock = layout(cloud);
+  const extraAssets = Math.max(0, assetValue(localStock) - assetValue(cloudStock),
+    400 * (units(localStock) - units(cloudStock)), 100 * (rate(localStock) - rate(cloudStock)));
+  if (extraAssets > cloud.cash) {
+    throw accountingError("This layout costs more than the cloud balance can cover. Open the cloud garden to continue.");
   }
-  local.time=Math.max(cloud.time,local.time);
+
+  local.flows = tally(cloud.flows, FLOW);
+  local.flows.buy += extraAssets;
+  local.picks = tally(cloud.picks, SPECIES);
+  local.active_seconds = cloud.active_seconds || 0;
+  local.away_windows = cloud.away_windows || 0;
+  local.cash = cloud.cash - extraAssets;
+  local.goal_claimed = cloud.goal_claimed;
+  local.goal_ready = cloud.goal_ready || local.goal_ready;
+
+  // Preserve a once-only reward the player claimed locally while offline.
+  if (!cloud.goal_claimed && deviceClaimedReward && local.goal_ready) {
+    const reward = Math.min(1000, MAX_MONEY - local.cash);
+    local.goal_claimed = true;
+    local.cash += reward;
+    local.flows.reward += reward;
+  }
+  local.time = Math.max(cloud.time, local.time);
   return encode(local);
 }
-export function rebaseAfterCheckpoint(rawPending,rawCommitted,rawLatest) {
-  const pending=parse(rawPending),committed=parse(rawCommitted),latest=parse(rawLatest);
-  latest.cash+=committed.cash-pending.cash;
-  for(const field of ["active_seconds","away_windows"]) latest[field]=(latest[field]||0)+(committed[field]||0)-(pending[field]||0);
-  if(latest.cash<0 || latest.cash>MAX_MONEY) throw accountingError("The latest purchase exceeds the verified balance.");
-  for(const [field,keys] of [["flows",FLOW],["picks",SPECIES]]) {
-    const f=tally(latest[field],keys),p=tally(pending[field],keys),c=tally(committed[field],keys);
-    for(const k of keys) f[k]+=c[k]-p[k];
-    latest[field]=tally(f,keys);
+
+export function rebaseAfterCheckpoint(rawPending, rawCommitted, rawLatest) {
+  const pending = parse(rawPending);
+  const committed = parse(rawCommitted);
+  const latest = parse(rawLatest);
+
+  latest.cash += committed.cash - pending.cash;
+  for (const field of ["active_seconds", "away_windows"]) {
+    latest[field] = (latest[field] || 0) + (committed[field] || 0) - (pending[field] || 0);
+  }
+  if (latest.cash < 0 || latest.cash > MAX_MONEY) {
+    throw accountingError("The latest purchase exceeds the verified balance.");
+  }
+  for (const [field, keys] of [["flows", FLOW], ["picks", SPECIES]]) {
+    const rebased = tally(latest[field], keys);
+    const before = tally(pending[field], keys);
+    const after = tally(committed[field], keys);
+    for (const key of keys) rebased[key] += after[key] - before[key];
+    latest[field] = tally(rebased, keys);
   }
   return encode(latest);
 }

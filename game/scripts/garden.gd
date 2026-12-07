@@ -1,5 +1,7 @@
 extends RefCounted
 
+const SaveCodec = preload("res://scripts/garden_save.gd")
+
 const Furnishings = preload("res://scripts/furnishings.gd")
 
 const HOME := Vector2i(-1,-1)
@@ -19,6 +21,9 @@ const MAX_COUNTER := 9007199254740991
 const ZERO_FLOWS := {"harvest":0,"idle":0,"buy":0,"upgrade":0,"sell":0,"reward":0}
 const ZERO_PICKS := {"daisy":0,"pansy":0,"tulip":0,"sunflower":0}
 const MAX_POT_LEVEL := 5
+const UNLOCK_PANSY := 1
+const UNLOCK_PINE := 2
+const UNLOCK_COTTAGE := 4
 const LEVEL_XP := [0,4,12,26,48,72,100]
 # A variety uses its family's pot price, payout and verified harvest counter.
 const SEEDS := {
@@ -112,9 +117,9 @@ func garden_level() -> int:
 func unlocked(tool:String) -> bool:
 	if SEEDS.has(tool): return xp>=int(LEVEL_XP[int(SEEDS[tool].level)-1])
 	match tool:
-		"pansy": return (catalog & 1)!=0 or (goal_claimed and pots.size()>=2)
-		"pine": return (catalog & 2)!=0
-		"cottage": return (catalog & 4)!=0
+		"pansy": return (catalog & UNLOCK_PANSY)!=0 or (goal_claimed and pots.size()>=2)
+		"pine": return (catalog & UNLOCK_PINE)!=0
+		"cottage": return (catalog & UNLOCK_COTTAGE)!=0
 		"tulip": return xp>=int(LEVEL_XP[2])
 		"sunflower": return xp>=int(LEVEL_XP[4])
 	return true
@@ -159,13 +164,18 @@ func _credit(kind:String,amount:int) -> int:
 	_record(kind,cents-before)
 	return cents-before
 
+func _pay(kind: String, price: int) -> bool:
+	if cents < price:
+		return false
+	cents -= price
+	_record(kind, price)
+	return true
+
 func upgrade_pot(cell:Vector2i,now:int) -> bool:
 	var price:=upgrade_price(cell)
 	if price<0: return false
 	settle(now)
-	if cents<price: return false
-	cents-=price
-	_record("upgrade",price)
+	if not _pay("upgrade", price): return false
 	upgrades[cell]=pot_level(cell)+1
 	# Keep a ripe flower ready and bring a growing flower's next bloom forward.
 	pots[cell]=mini(int(pots[cell]),last_income+bloom_time(cell))
@@ -253,8 +263,7 @@ func can_place(tool:String,cell:Vector2i) -> bool:
 		var surface := "grass" if ground[cell] in ["home","cottage"] else String(ground[cell])
 		return surface==FINISH_GROUND[tool] and finishes.get(cell,"")!=tool
 	if ground[cell]!="grass" or movable(cell): return false
-	if Furnishings.NAMES.has(tool): return true
-	return SEEDS.has(tool) or tool in ["move","path","pot","pansy","tulip","sunflower","pine","cottage"]
+	return Furnishings.NAMES.has(tool) or not _plant_family(tool).is_empty() or tool in ["move","path","pine","cottage"]
 
 func movable(cell:Vector2i) -> bool:
 	return pots.has(cell) or pines.has(cell) or decor.has(cell) or ground.get(cell) in ["home","cottage"]
@@ -295,36 +304,45 @@ func move_pot(from:Vector2i,to:Vector2i) -> bool:
 func collect_goal() -> bool:
 	if not goal_ready or goal_claimed: return false
 	goal_claimed=true
-	if pots.size()>=2: catalog |= 1
+	if pots.size()>=2: catalog |= UNLOCK_PANSY
 	_credit("reward",REWARD)
 	return true
 
 func buy(tool:String,cell:Vector2i,now:int) -> bool:
 	if not PRICES.has(tool) or not can_place(tool,cell): return false
 	settle(now)
-	if cents<int(PRICES[tool]): return false
-	cents-=int(PRICES[tool])
-	_record("buy",int(PRICES[tool]))
+	if not _pay("buy", int(PRICES[tool])): return false
+	if Furnishings.NAMES.has(tool):
+		decor[cell] = [tool, 0]
+		return true
+	if FINISH_GROUND.has(tool):
+		finishes[cell] = tool
+		return true
 	match tool:
 		"land": ground[cell]="grass"
-		"bench","birdbath","lantern": decor[cell]=[tool,0]
 		"path":
 			ground[cell]="path"
 			finishes.erase(cell)
 		"cottage": ground[cell]="cottage"
 		"pine":
 			pines[cell]=true
-			catalog |= 4
-		"pot","pansy","tulip","sunflower","poppy","lavender","bluebell":
-			if SEEDS.has(tool):
-				seeds[cell]=tool
-				kinds[cell]=SEEDS[tool].family
-			elif tool!="pot": kinds[cell]=tool
-			if species_id(cell)=="pansy": catalog |= 2
-			pots[cell]=last_income+bloom_time(cell)
-			if goal_claimed and pots.size()>=2: catalog |= 1
-		_: finishes[cell]=tool
+			catalog |= UNLOCK_COTTAGE
+		_: _plant(tool, cell)
 	return true
+
+func _plant_family(tool: String) -> String:
+	if tool == "pot": return "daisy"
+	if SEEDS.has(tool): return SEEDS[tool].family
+	if SPECIES.has(tool) and tool != "daisy": return tool
+	return ""
+
+func _plant(tool: String, cell: Vector2i) -> void:
+	var family := _plant_family(tool)
+	if SEEDS.has(tool): seeds[cell] = tool
+	if family != "daisy": kinds[cell] = family
+	if family == "pansy": catalog |= UNLOCK_PINE
+	pots[cell] = last_income + bloom_time(cell)
+	if goal_claimed and pots.size() >= 2: catalog |= UNLOCK_PANSY
 
 func refund(cell:Vector2i) -> int:
 	var tool:=""
@@ -370,146 +388,10 @@ func set_avatar(appearance:String,words:String) -> bool:
 	return true
 
 func encode() -> String:
-	var tiles:=[]
-	for cell:Vector2i in ground:
-		tiles.append([cell.x,cell.y,ground[cell]])
-	var flowers:=[]
-	for cell:Vector2i in pots:
-		flowers.append([cell.x,cell.y,pots[cell],species_id(cell)])
-	var trees:=[]
-	for cell:Vector2i in pines:
-		trees.append([cell.x,cell.y])
-	var furniture:=[]
-	for cell:Vector2i in decor:
-		furniture.append([cell.x,cell.y,decor[cell][0],decor[cell][1]])
-	return JSON.stringify({"version":6,"ground":tiles,"pots":flowers,"trees":trees,"visitors":visitor_mask,
-		"decor":furniture,"cash":cents,"flows":flows,"picks":picks,"time":last_income,"harvests":harvested,"goal_ready":goal_ready,
-		"goal_claimed":goal_claimed,"active_seconds":active_seconds,"away_windows":away_windows,"xp":xp,"catalog":catalog,"look":look,"pronouns":pronouns,
-		"upgrades":_rows(upgrades),"finishes":_rows(finishes),"seeds":_rows(seeds)})
+	return SaveCodec.encode(self)
 
-static func _rows(items:Dictionary) -> Array:
-	var rows:=[]
-	for cell:Vector2i in items: rows.append([cell.x,cell.y,items[cell]])
-	return rows
+func decode(raw: String) -> bool:
+	return SaveCodec.new().restore(self, raw)
 
-static func _whole(value:Variant,lo:int,hi:int) -> bool:
-	return (value is int or value is float) and value>=lo and value<=hi and value==floor(value)
-
-static func _valid_row(row:Variant,length:int,bound:int) -> bool:
-	return row is Array and row.size()==length and _whole(row[0],-bound,bound) and _whole(row[1],-bound,bound)
-
-func decode(raw:String) -> bool:
-	if raw.length()>24000: return false
-	var data:Variant=JSON.parse_string(raw)
-	if not data is Dictionary or not _whole(data.get("version"),1,6): return false
-	var version:=int(data.version)
-	if not _whole(data.get("visitors",0),0,7): return false
-	var bound:=BOUND if version>=5 else 3
-	if not _whole(data.get("cash"),0,MAX_MONEY) or not _whole(data.get("harvests"),0,MAX_MONEY): return false
-	if not _whole(data.get("time"),0,32503680000): return false
-	if not data.get("goal_ready") is bool or not data.get("goal_claimed") is bool: return false
-	if data.goal_claimed and not data.goal_ready: return false
-	var tiles:={}
-	var flowers:={}
-	var species:={}
-	var trees:={}
-	var levels:={}
-	var colors:={}
-	var varieties:={}
-	var counters:=ZERO_FLOWS.duplicate()
-	var pick_counts:=ZERO_PICKS.duplicate()
-	var house:=NO_CELL
-	for kind:String in ["ground","pots","trees","upgrades","finishes"]:
-		if kind=="trees" and version<3: continue
-		if kind in ["upgrades","finishes"] and version<5: continue
-		var rows:Variant=data.get(kind)
-		if not rows is Array or rows.size()>(2*bound+1)**2: return false
-		if kind in ["ground","pots"] and rows.is_empty(): return false
-		var fields:=3
-		if kind=="trees": fields=2
-		if kind=="pots" and version>=2: fields=4
-		for row in rows:
-			if not _valid_row(row,fields,bound): return false
-			var cell:=Vector2i(int(row[0]),int(row[1]))
-			match kind:
-				"ground":
-					if tiles.has(cell) or row[2] not in TERRESTRIAL: return false
-					if version<4 and row[2]=="cottage": return false
-					if row[2]=="home":
-						if house!=NO_CELL: return false
-						house=cell
-					tiles[cell]=row[2]
-				"pots":
-					if flowers.has(cell) or tiles.get(cell)!="grass" or not _whole(row[2],0,32503680100): return false
-					if fields==4:
-						if row[3] not in SPECIES or (version<5 and row[3] not in ["daisy","pansy"]): return false
-						if row[3]!="daisy": species[cell]=row[3]
-					flowers[cell]=int(row[2])
-				"trees":
-					if tiles.get(cell)!="grass" or flowers.has(cell) or trees.has(cell): return false
-					trees[cell]=true
-				"upgrades":
-					if not flowers.has(cell) or levels.has(cell) or not _whole(row[2],2,MAX_POT_LEVEL): return false
-					levels[cell]=int(row[2])
-				"finishes":
-					if not tiles.has(cell) or colors.has(cell) or row[2] not in FINISH_GROUND: return false
-					var surface:String="path" if tiles[cell]=="path" else "grass"
-					if surface!=FINISH_GROUND[row[2]]: return false
-					colors[cell]=row[2]
-	if house==NO_CELL: return false
-	var furniture:={}
-	var furniture_rows:Variant=data.get("decor",[])
-	if not furniture_rows is Array or furniture_rows.size()>tiles.size(): return false
-	for row:Variant in furniture_rows:
-		if not _valid_row(row,4,bound) or row[2] not in Furnishings.NAMES or not _whole(row[3],0,3): return false
-		var cell:=Vector2i(int(row[0]),int(row[1]))
-		if tiles.get(cell)!="grass" or flowers.has(cell) or trees.has(cell) or furniture.has(cell): return false
-		furniture[cell]=[String(row[2]),int(row[3])]
-	var seed_rows:Variant=data.get("seeds",[])
-	if not seed_rows is Array or seed_rows.size()>flowers.size(): return false
-	for row in seed_rows:
-		if not _valid_row(row,3,bound) or row[2] not in SEEDS: return false
-		var cell:=Vector2i(int(row[0]),int(row[1]))
-		if varieties.has(cell) or species.get(cell)!=SEEDS[row[2]].family: return false
-		varieties[cell]=row[2]
-	if version<5 and (house!=HOME or tiles.get(Vector2i(-1,0))!="path"): return false
-	if version>=5:
-		if not _whole(data.get("active_seconds"),0,MAX_COUNTER) or not _whole(data.get("away_windows"),0,MAX_COUNTER): return false
-		if not _whole(data.get("xp"),0,MAX_MONEY) or not _whole(data.get("catalog"),0,7): return false
-		if data.get("look") not in LOOKS or data.get("pronouns") not in PRONOUNS: return false
-		for field:String in ["flows","picks"]:
-			var values:Variant=data.get(field)
-			var totals:=counters if field=="flows" else pick_counts
-			if not values is Dictionary or values.size()!=totals.size(): return false
-			for kind:String in totals:
-				if not _whole(values.get(kind),0,MAX_COUNTER): return false
-				totals[kind]=int(values[kind])
-	visitor_mask=int(data.get("visitors",0))
-	flows=counters
-	picks=pick_counts
-	ground=tiles
-	decor=furniture
-	pots=flowers
-	kinds=species
-	seeds=varieties
-	pines=trees
-	upgrades=levels
-	finishes=colors
-	home_cell=house
-	cents=int(data.cash)
-	last_income=int(data.time)
-	active_seconds=int(data.active_seconds) if version>=5 else 0
-	away_windows=int(data.away_windows) if version>=5 else 0
-	harvested=int(data.harvests)
-	goal_ready=data.goal_ready
-	goal_claimed=data.goal_claimed
-	look=data.look if version>=5 else "neutral"
-	pronouns=data.pronouns if version>=5 else "they/them"
-	# Count mature layouts once when upgrading a legacy save, even if most earnings
-	# were idle and the player has comparatively few manual or worker harvests.
-	xp=int(data.xp) if version>=5 else maxi(harvested,maxi(0,ground.size()-8)+maxi(0,pots.size()-1)*2)
-	catalog=int(data.catalog) if version>=5 else 0
-	if goal_claimed and pots.size()>=2: catalog |= 1
-	if kinds.values().has("pansy"): catalog |= 2
-	if not pines.is_empty(): catalog |= 4
-	return true
+static func _whole(value: Variant, minimum: int, maximum: int) -> bool:
+	return SaveCodec.whole(value, minimum, maximum)

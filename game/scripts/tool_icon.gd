@@ -1,5 +1,14 @@
 extends Control
 
+const TILE_SWATCH := {
+	"land":"82af9d", "Ground":"82af9d", "Grass colors":"82af9d",
+	"path":"c4b7cc", "Paving finishes":"c4b7cc",
+	"grass_rose":"d69faa", "grass_sage":"9ab590", "grass_lavender":"b9a2cd",
+	"grass_honey":"d2aa65", "grass_lagoon":"5d9f92", "grass_russet":"bf7f61",
+	"path_brick":"c99281", "path_slate":"889aa5",
+	"path_sandstone":"d6b488", "path_seaglass":"82b5ae",
+}
+
 var tool: String
 
 func _ready() -> void:
@@ -11,6 +20,9 @@ func face(points:Array, tint:String) -> void:
 
 func _draw() -> void:
 	draw_set_transform(size*.5)
+	if TILE_SWATCH.has(tool):
+		_draw_tile()
+		return
 	match tool:
 		"move","Edit":
 			var ink:=Color("#535779")
@@ -18,15 +30,6 @@ func _draw() -> void:
 				var side:=direction.orthogonal()
 				draw_line(Vector2.ZERO,direction*7,ink,2,true)
 				face([direction*10,direction*5+side*3,direction*5-side*3],"535779")
-		"land","path","Ground","Grass colors","Paving finishes","grass_rose","grass_sage","grass_lavender","grass_honey","grass_lagoon","grass_russet","path_brick","path_slate","path_sandstone","path_seaglass":
-			face([Vector2(-11,0),Vector2(0,5),Vector2(10,0),Vector2(10,4),Vector2(0,9),Vector2(-11,4)],"8e819b")
-			var tiles:={"land":"82af9d","Ground":"82af9d","Grass colors":"82af9d","grass_rose":"d69faa",
-				"grass_sage":"9ab590","grass_lavender":"b9a2cd","grass_honey":"d2aa65","grass_lagoon":"5d9f92",
-				"grass_russet":"bf7f61","path_brick":"c99281","path_slate":"889aa5","path_sandstone":"d6b488","path_seaglass":"82b5ae"}
-			face([Vector2(-11,-1),Vector2(0,-7),Vector2(11,-1),Vector2(0,5)],tiles.get(tool,"c4b7cc"))
-			if tool in ["path","Paving finishes"] or tool.begins_with("path_"):
-				draw_line(Vector2(-5,-4),Vector2(6,2),Color("#8e819b"),1.5,true)
-				draw_line(Vector2(-5,2),Vector2(6,-4),Color("#8e819b"),1.5,true)
 		"Seed packets":
 			face([Vector2(-8,-10),Vector2(7,-9),Vector2(9,9),Vector2(-6,10)],"e1b98a")
 			face([Vector2(-8,-10),Vector2(7,-9),Vector2(1,-4)],"b08360")
@@ -105,3 +108,10 @@ func _draw() -> void:
 			draw_rect(Rect2(-8,-6,16,3),Color("#b58b61"))
 			draw_rect(Rect2(-5,-10,10,5),Color("#d5b482"))
 			draw_rect(Rect2(-5,6,10,4),Color("#77977c"))
+
+func _draw_tile() -> void:
+	face([Vector2(-11,0),Vector2(0,5),Vector2(10,0),Vector2(10,4),Vector2(0,9),Vector2(-11,4)],"8e819b")
+	face([Vector2(-11,-1),Vector2(0,-7),Vector2(11,-1),Vector2(0,5)],TILE_SWATCH[tool])
+	if tool in ["path","Paving finishes"] or tool.begins_with("path_"):
+		draw_line(Vector2(-5,-4),Vector2(6,2),Color("#8e819b"),1.5,true)
+		draw_line(Vector2(-5,2),Vector2(6,-4),Color("#8e819b"),1.5,true)

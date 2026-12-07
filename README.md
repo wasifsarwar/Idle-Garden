@@ -16,7 +16,7 @@ Sprout Idle Garden is a single-player isometric garden built with Godot. Pick a 
 
 - Open **Ground → Land**, then tap adjoining water tiles. Land stays selected until you tap **Done** or pick another tool. Expand in any direction within a 13×13 island.
 - Long-press a pot and drag it to another grass tile. Dropping it somewhere invalid puts it back. You can also use **Edit → Move**. Houses and pines can move, too.
-- Open **Ground** for grass colors and paving finishes. Preview a finish on a tile, then tap to buy it. Painting under a pot preserves its upgrades and bloom time.
+- Open **Ground** for grass colors and paving finishes. Tap a tile to paint it, or drag to preview several tiles and release to buy the finishes. Painting under a pot preserves its upgrades and bloom time.
 - Use **Flowers** to plant a new species. Tap a growing flower to inspect its timer, income, payout and upgrade. Harvesting earns garden XP. Tulips unlock at level 3 and sunflowers at level 5.
 - Look in **Buildings** for another cottage after buying your first pine. Each cottage has its own gardener. Lay sidewalks separately and connect beds you want the gardener to reach.
 - **Edit** contains gardener appearance, pronouns and removal. Check the refund before selling or discarding an item. **Help** contains the short controls guide.
@@ -31,15 +31,24 @@ V2.1 preserves the opening balance already held in an existing cloud garden. Whe
 
 ## Development
 
-The game simulation and save format live in `game/scripts/garden.gd`. The browser entry point in `cloud/accounts.js` connects the account dialog to Godot. Work on sign-in methods in `account-providers.js`, device and cloud conflict handling in `garden-sync.js`, and Firestore transactions in `garden-records.js`. Wallet calculations live in `economy.js`. The server independently checks the resulting proof against `firestore.rules`.
+| If you’re changing… | Start here |
+| --- | --- |
+| Flowers, building prices or progression | `game/scripts/garden.gd` |
+| Save versions and loading older gardens | `game/scripts/garden_save.gd` |
+| Touch controls and island interactions | `game/scripts/island.gd` |
+| Gardener routing and automatic harvests | `game/scripts/gardeners.gd` |
+| Menus, tool choices and prices | `game/scripts/hud.gd` and `garden_catalog.gd` |
+| Island artwork and models | `game/scripts/models.gd` assembles island objects. `mesh_parts.gd` builds their geometry and `flower_heads.gd` defines the seven blossoms. |
+| Sign-in and save conflicts | `cloud/accounts.js` connects the dialog to Godot. `account-providers.js` handles sign-in, `garden-sync.js` handles conflicts and retries, and `garden-records.js` writes Firestore transactions. |
+| Wallet validation | `cloud/economy.js` calculates checkpoints. `cloud/firestore.rules` checks them on the server. |
+| Web builds and startup | `tools/prepare_web.py` prepares Pages exports, `runtime-loader.js` streams and caches the engine, and `standalone.py` builds the offline edition. |
+| Browser playtests | `tools/browser-test.cjs` and `accounts-test.cjs` exercise the exported game using the shared `browser-harness.cjs`. |
 
 Open `game/project.godot` in Godot 4.7.2, or run these commands from the repository root with its web templates installed.
 
 ```sh
-godot --headless --path game --import
-for suite in game/tests/test_*.gd; do
-  godot --headless --path game --script "${suite#game/}" -- "$(mktemp -d)" || exit 1
-done
+python3 tools/check-game.py
+python3 tools/test_web_export.py
 node --test cloud/*.test.mjs tools/test-runtime-loader.cjs
 mkdir -p web
 godot --headless --path game --export-release Web ../web/index.html

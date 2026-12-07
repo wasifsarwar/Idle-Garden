@@ -2,12 +2,14 @@ extends Node3D
 
 const Garden = preload("res://scripts/garden.gd")
 const Models = preload("res://scripts/models.gd")
+const Gardeners = preload("res://scripts/gardeners.gd")
 const Hud = preload("res://scripts/hud.gd")
 const ButterflyVisitors = preload("res://scripts/butterflies.gd")
 const Postcard = preload("res://scripts/postcard.gd")
 const Furnishings = preload("res://scripts/furnishings.gd")
 const MISSING := Vector2i(99,99)
-const STEP_TIME := 1.05
+const STEP_TIME := Gardeners.STEP_TIME
+const Worker = Gardeners.Worker
 
 var garden := Garden.new()
 var art := Models.new()
@@ -41,21 +43,9 @@ var view_pan := Vector3.ZERO
 var touches := {}
 var navigating := false
 
-class Worker:
-	var model: Node3D
-	var appearance := ""
-	var cell := MISSING
-	var previous := MISSING
-	var target := MISSING
-	var route: Array[Vector2i] = []
-	var leg := 0
-	var stride := 0.0
-	var duration := STEP_TIME
-	var segment_start := Vector3.ZERO
-	var plan_after := 0.0
-	var connected := {}
-
-var workers: Dictionary[Vector2i,Worker] = {}
+var gardeners := Gardeners.new()
+var workers: Dictionary[Vector2i, Worker]:
+	get: return gardeners.by_home
 var elapsed := 0.0
 var mode := ""
 var picked := MISSING
@@ -95,6 +85,8 @@ func _ready() -> void:
 		say("Welcome back  ·  +$%.2f" % (earned/100.0),6)
 	add_child(board)
 	add_child(butterfly_visitors)
+	add_child(gardeners)
+	gardeners.harvested.connect(_on_gardener_harvested)
 	add_child(marks)
 	add_child(camera)
 	camera.projection=Camera3D.PROJECTION_ORTHOGONAL
@@ -181,7 +173,7 @@ func _account_action(args:Array) -> void:
 		garden=restored
 		save_blocked=false
 	garden.settle(now())
-	_clear_workers()
+	gardeners.clear_residents()
 	reset_tool()
 	hud.close_panels()
 	rebuild()
@@ -238,7 +230,7 @@ func _restore(raw:String) -> void:
 		hud.feedback.text="Invalid save. Your current island is safe."
 		return
 	garden=restored
-	_clear_workers()
+	gardeners.clear_residents()
 	garden.settle(now())
 	save_blocked=false
 	reset_tool()
@@ -285,10 +277,6 @@ func _frame_camera() -> void:
 func _retire(node:Node) -> void:
 	if node.get_parent(): node.get_parent().remove_child(node)
 	node.queue_free()
-
-func _clear_workers() -> void:
-	for w:Worker in workers.values(): _retire(w.model)
-	workers.clear()
 
 func _item_style(cell:Vector2i) -> String:
 	if garden.decor.has(cell): return "%s:%d" % garden.decor[cell]
@@ -348,7 +336,7 @@ func rebuild() -> void:
 		if old_type!=garden.ground[cell]:
 			topology_changed=true
 		_refresh_cell(cell)
-	_sync_workers(topology_changed)
+	gardeners.sync(garden, art, topology_changed)
 	var new_sightings:=butterfly_visitors.sync(garden)
 	if new_sightings!=0 and is_node_ready():
 		for id:int in ButterflyVisitors.VISITORS.size():
@@ -358,126 +346,9 @@ func rebuild() -> void:
 	refresh_marks()
 	_frame_camera()
 
-func _sync_workers(topology_changed:bool) -> void:
-	for home:Vector2i in workers.keys():
-		if garden.ground.get(home) not in ["home","cottage"]:
-			_retire(workers[home].model)
-			workers.erase(home)
-	for home:Vector2i in garden.ground:
-		if garden.ground[home] not in ["home","cottage"]: continue
-		var fresh:=not workers.has(home)
-		if fresh:
-			var worker:=Worker.new()
-			worker.cell=home
-			worker.model=art.gardener(self,home==garden.home_cell,garden.look)
-			worker.appearance=garden.look
-			worker.model.position=Vector3(home.x,.068,home.y+.36)
-			workers[home]=worker
-		var w:=workers[home]
-		if w.appearance!=garden.look:
-			var pose:=w.model.transform
-			_retire(w.model)
-			w.model=art.gardener(self,home==garden.home_cell,garden.look)
-			w.model.transform=pose
-			w.appearance=garden.look
-		if not (fresh or topology_changed): continue
-		w.connected=_sidewalks(home)
-		if fresh:
-			for direction:Vector2i in Garden.STEPS:
-				var entrance:=home+direction
-				if w.connected.has(entrance):
-					w.cell=entrance
-					w.model.position=Vector3(w.cell.x,.068,w.cell.y)
-					break
-		if not w.route.is_empty() and not w.connected.has(w.route.back()):
-			w.route.clear()
-			w.target=MISSING
-		w.plan_after=0.0
-
-func _sidewalks(home:Vector2i) -> Dictionary:
-	# Each adjacent sidewalk can be a separate entrance.
-	var connected:={home:true}
-	var frontier:Array[Vector2i]=[home]
-	var cursor:=0
-	while cursor<frontier.size():
-		var cell:=frontier[cursor]
-		cursor+=1
-		for d:Vector2i in Garden.STEPS:
-			var next:=cell+d
-			if garden.ground.get(next)=="path" and not connected.has(next):
-				connected[next]=true
-				frontier.append(next)
-	return connected
-
-func _worker_step(w:Worker,destination:Vector2i) -> void:
-	w.route.assign([w.cell,destination])
-	w.segment_start=w.model.position
-	var distance:=Vector2(w.segment_start.x-destination.x,w.segment_start.z-destination.y).length()
-	w.duration=maxf(.04,distance*STEP_TIME)
-	w.stride=0.0
-	w.leg=0
-
-func _plan_worker(home:Vector2i,w:Worker,stamp:int) -> void:
-	if not w.connected.has(w.cell):
-		# A path was removed under this worker. Walk to a surviving neighbor from
-		# the actual mid-step pose, or wait for the player to reconnect the path.
-		var nearest:=MISSING
-		var distance:=INF
-		for d:Vector2i in Garden.STEPS:
-			var next:=w.cell+d
-			if not w.connected.has(next): continue
-			var d2:=Vector2(w.model.position.x-next.x,w.model.position.z-next.y).length_squared()
-			if d2<distance and d2<=1.7:
-				nearest=next
-				distance=d2
-		if nearest!=MISSING: _worker_step(w,nearest)
-		w.plan_after=elapsed+.35
-		return
-	var reserved:={}
-	for other:Worker in workers.values():
-		if other!=w and other.target!=MISSING: reserved[other.target]=true
-	var result:Dictionary=garden.closest_harvest(w.cell,stamp,reserved)
-	w.target=MISSING
-	if not result.is_empty():
-		w.target=result.pot
-		var path:Array=result.path
-		if path.size()>1:
-			_worker_step(w,path[1])
-			return
-		var payout:=garden.flower_value(w.target)
-		if garden.harvest(w.target,stamp):
-			save()
-			say(_payout(payout))
-		w.target=MISSING
-		w.plan_after=elapsed+.12
-		return
-	# Idle gardeners stroll along their own sidewalks. Check for ripe blooms
-	# again at each waypoint, independent of the number of other gardeners.
-	var options:Array[Vector2i]=[]
-	for d:Vector2i in Garden.STEPS:
-		var next:=w.cell+d
-		if next!=home and w.connected.has(next): options.append(next)
-	if options.size()>1: options.erase(w.previous)
-	if not options.is_empty():
-		_worker_step(w,options[0])
-	else:
-		w.plan_after=elapsed+.45
-
-func _advance_worker(home:Vector2i,w:Worker,delta:float,stamp:int) -> void:
-	if w.route.is_empty() and elapsed>=w.plan_after: _plan_worker(home,w,stamp)
-	if w.route.is_empty(): return
-	var next:Vector2i=w.route.back()
-	w.stride=minf(w.duration,w.stride+delta)
-	var t:=w.stride/w.duration
-	var end:=Vector3(next.x,.068,next.y)
-	w.model.position=w.segment_start.lerp(end,t)
-	w.model.position.y=.068+.017*absf(sin(t*TAU))
-	w.model.rotation.y=atan2(end.x-w.segment_start.x,end.z-w.segment_start.z)
-	if t>=1.0:
-		w.previous=w.cell
-		w.cell=next
-		w.route.clear()
-		w.plan_after=0.0
+func _on_gardener_harvested(amount: int) -> void:
+	save()
+	say(_payout(amount))
 
 func _eligible(tool:String,cell:Vector2i) -> bool:
 	match tool:
@@ -528,8 +399,7 @@ func _process(delta:float) -> void:
 		var progress:=1.0-clampf((float(garden.pots[cell])-stamp)/garden.bloom_time(cell),0,1)
 		plant.scale=Vector3.ONE*(.19+.81*progress)
 		plant.rotation.z=.034*sin(elapsed*1.6+cell.x)
-	for home:Vector2i in workers:
-		_advance_worker(home,workers[home],minf(delta,.15),stamp)
+	gardeners.advance(delta, elapsed, stamp)
 	if last_draw!=stamp:
 		update_hud()
 		last_draw=stamp
@@ -677,18 +547,7 @@ func pick_cell(at:Vector2,include_items:bool) -> Vector2i:
 func _move_selected(cell:Vector2i) -> bool:
 	var from:=picked
 	if not garden.move_item(from,cell): return false
-	# Transfer a relocated house and its resident together. Other workers keep
-	# their current segment. An isolated new front door waits for a sidewalk.
-	if workers.has(from):
-		var w:=workers[from]
-		workers.erase(from)
-		workers[cell]=w
-		var sidewalks:=_sidewalks(cell)
-		if not sidewalks.has(w.cell) and (w.route.is_empty() or not sidewalks.has(w.route.back())):
-			w.cell=cell
-			w.route.clear()
-			w.target=MISSING
-			w.model.position=Vector3(cell.x,.068,cell.y+.36)
+	gardeners.move_home(from, cell)
 	reset_tool()
 	rebuild()
 	save()
@@ -752,7 +611,7 @@ func interact(cell:Vector2i) -> void:
 				hud.inspect(cell,garden,now())
 			elif garden.decor.has(cell):
 				hud.inspect_decor(cell,garden)
-			elif workers.has(cell) and workers[cell].connected.size()<=1:
+			elif gardeners.needs_sidewalk(cell):
 				say("Connect a sidewalk.")
 		_:
 			if Furnishings.NAMES.has(mode) and decor_target!=cell:
@@ -776,7 +635,7 @@ func interact(cell:Vector2i) -> void:
 				if not keep_land: reset_tool()
 				rebuild()
 				save()
-				if cottage and workers[cell].connected.size()<=1: say("Connect a sidewalk.")
+				if cottage and gardeners.needs_sidewalk(cell): say("Connect a sidewalk.")
 			elif garden.cents<int(Garden.PRICES.get(mode,0)):
 				say("More coins needed.")
 			else:

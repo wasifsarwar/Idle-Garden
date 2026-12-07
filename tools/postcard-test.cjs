@@ -1,7 +1,10 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 
-module.exports = async function testPostcard(page, choose, tap, fixture) {
+const {gardenControls} = require("./browser-harness.cjs");
+
+module.exports = async function testPostcard(page, fixture) {
+  const {choose, tap} = gardenControls(page, fixture);
   await choose("edit","Edit","Postcard");
   const controls = fixture.screens.postcard;
   await tap(controls["Make PNG"]);

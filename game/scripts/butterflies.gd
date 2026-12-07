@@ -30,9 +30,15 @@ class FieldSketch extends Control:
 			draw_colored_polygon(PackedVector2Array([tip,mid,center+Vector2(10*side,-4)]),marking)
 		draw_line(center+Vector2(0,-5),center+Vector2(0,8),marking,2,true)
 
-var flights := {}
+class Flight:
+	var body := Node3D.new()
+	var wings: Array[MeshInstance3D] = []
+	var center: Vector3
+	var destination: Vector3
+
+var flights: Dictionary[int, Flight] = {}
 var wing_material:StandardMaterial3D
-var wing_meshes := {}
+var wing_meshes: Dictionary[int, ArrayMesh] = {}
 var clock := 0.0
 
 # Recheck planting conditions only after a board edit or a restored garden.
@@ -86,23 +92,23 @@ func sync(garden) -> int:
 	set_process(not flights.is_empty())
 	return garden.visitor_mask & ~prior
 
-func _butterfly(id:int,cell:Vector2i) -> Dictionary:
+func _butterfly(id:int,cell:Vector2i) -> Flight:
 	if not wing_meshes.has(id):
 		wing_meshes[id]=_wing(id)
-	var body:=Node3D.new()
-	body.name="Visitor"+str(id)
-	add_child(body)
-	var origin:=Vector3(cell.x,.93,cell.y)
-	body.position=origin
-	var wings:Array[MeshInstance3D]=[]
+	var flight:=Flight.new()
+	flight.body.name="Visitor"+str(id)
+	add_child(flight.body)
+	flight.center=Vector3(cell.x,.93,cell.y)
+	flight.destination=flight.center
+	flight.body.position=flight.center
 	for side in [-1,1]:
 		var wing:=MeshInstance3D.new()
 		wing.mesh=wing_meshes[id]
 		wing.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		wing.scale.x=float(side)
-		body.add_child(wing)
-		wings.append(wing)
-	return {"body":body,"wings":wings,"center":origin,"destination":origin}
+		flight.body.add_child(wing)
+		flight.wings.append(wing)
+	return flight
 
 func _wing(id:int) -> ArrayMesh:
 	if not wing_material:
@@ -134,16 +140,14 @@ func _wing(id:int) -> ArrayMesh:
 
 func _process(delta:float) -> void:
 	clock+=delta
+	var follow:=1.0-exp(-3.0*delta)
 	for id:int in flights:
-		var f:Dictionary=flights[id]
-		var t:=clock+2.7*id
-		var a:=t*(.93+.09*id)
-		var center:Vector3=f.center
-		center=center.lerp(f.destination,1.0-exp(-3.0*delta))
-		f.center=center
-		var body:Node3D=f.body
-		body.position=center+Vector3(.22*cos(a),.085*sin(2.1*t),.15*sin(a))
-		body.rotation.y=-a
-		var fold:=.32+.69*absf(sin(t*12.0))
-		f.wings[0].rotation.z=-fold
-		f.wings[1].rotation.z=fold
+		var flight:=flights[id]
+		var phase:=clock+2.7*id
+		var angle:=phase*(.93+.09*id)
+		flight.center=flight.center.lerp(flight.destination,follow)
+		flight.body.position=flight.center+Vector3(.22*cos(angle),.085*sin(2.1*phase),.15*sin(angle))
+		flight.body.rotation.y=-angle
+		var fold:=.32+.69*absf(sin(phase*12.0))
+		flight.wings[0].rotation.z=-fold
+		flight.wings[1].rotation.z=fold
