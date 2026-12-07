@@ -44,21 +44,33 @@ async function main() {
       throw new Error("Save did not reach " + label + ". Last save: " + JSON.stringify(await snapshot()));
     }
     await open();
+    assert.equal(await page.title(), "Sprout Idle Garden");
+    const screenshot = await page.screenshot();
+    const sea = await page.evaluate(async encoded => {
+      const response = await fetch("data:image/png;base64," + encoded);
+      const bitmap = await createImageBitmap(await response.blob());
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(bitmap, 0, 0);
+      return [...ctx.getImageData(12, 290, 1, 1).data];
+    }, screenshot.toString("base64"));
+    assert.ok(sea[0] < 215 && sea[2] - sea[0] > 30, "Water should read as aqua: " + sea);
+    console.log("Shoreline water RGB", sea.slice(0,3));
     await waitForSave(s=>s.pots.length===1,"starter island");
     await new Promise(resolve=>setTimeout(resolve,3300));
-    await page.touchscreen.tap(233,448);
+    await page.touchscreen.tap(231,452);
     await waitForSave(s=>s.harvests===1,"first harvest");
     await page.touchscreen.tap(60,723);
-    await page.touchscreen.tap(233,448);
-    await page.touchscreen.tap(221,420);
+    await page.touchscreen.tap(231,452);
+    await page.touchscreen.tap(220,419);
     await waitForSave(s=>s.goal_ready,"pot beside path");
     await page.touchscreen.tap(344,669);
     await waitForSave(s=>s.goal_claimed,"path reward");
     await page.touchscreen.tap(161,723);
-    await page.touchscreen.tap(272,458);
+    await page.touchscreen.tap(265,454);
     await waitForSave(s=>s.ground.length===9,"shore purchase");
     await page.touchscreen.tap(358,723);
-    await page.touchscreen.tap(283,451);
+    await page.touchscreen.tap(276,450);
     const before = await waitForSave(s=>s.pots.length===2,"second pot");
     await page.close();
     page = await context.newPage();

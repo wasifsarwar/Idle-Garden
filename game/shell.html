@@ -1,12 +1,12 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#b8dcd3"><title>Sprout Isle</title>
+<meta name="theme-color" content="#afe4ec"><link rel="icon" href="index.icon.png"><meta name="application-name" content="Sprout Idle Garden"><title>Sprout Idle Garden</title>
 <style>
-*{box-sizing:border-box}html,body,canvas{width:100%;height:100%;margin:0;display:block}body{background:#badbd2;color:#294737}canvas{outline:0;touch-action:none}#splash{position:fixed;inset:0;display:grid;place-content:center;text-align:center;background:#badbd2;padding:2rem}h1{font:normal clamp(40px,8vw,70px) Georgia,serif;margin:0 0 14px}p{font:16px system-ui;margin:0}
+*{box-sizing:border-box}html,body,canvas{width:100%;height:100%;margin:0;display:block}body{background:#afe4ec;color:#294737}canvas{outline:0;touch-action:none}#splash{position:fixed;inset:0;display:grid;place-content:center;text-align:center;background:#afe4ec;padding:2rem}h1{font:normal clamp(40px,8vw,70px) Georgia,serif;margin:0 0 14px}p{font:16px system-ui;margin:0}
 </style></head><body>
-<canvas id="canvas" tabindex="0" aria-label="Sprout Isle garden"></canvas>
-<div id="splash" role="status"><h1>Sprout Isle</h1><p id="message">Opening your garden…</p></div>
+<canvas id="canvas" tabindex="0" aria-label="Sprout Idle Garden"></canvas>
+<div id="splash" role="status"><h1>Sprout Idle Garden</h1><p id="message">Opening your garden…</p></div>
 <script src="$GODOT_URL"></script>
 <script>
 const canvas = document.querySelector("canvas");
@@ -23,6 +23,7 @@ async function play() {
 }
 async function openGarden() {
   if (navigator.locks) {
+    // Keep the original inter-tab lock so older open builds cannot write at the same time.
     await navigator.locks.request("sprout-isle-active-v1", {ifAvailable:true}, async lock => {
       if (!lock) {
         message.textContent = "Your garden is open in another tab. Close that tab, then reload here.";

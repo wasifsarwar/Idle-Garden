@@ -1,12 +1,14 @@
-# Idle-Garden
+# Sprout Idle Garden
 
-Sprout Isle is a single-player isometric flower garden built in Godot 4.7.2. Pick the first daisy, move its pot beside the cottage path, and let the gardener take the next harvest. The first path reward buys a land tile and a second pot.
+Sprout Idle Garden is a single-player isometric flower garden built in Godot 4.7.2. Pick the first daisy, move its pot beside the cottage path, and let the gardener take the next harvest. The first path reward buys a land tile and a second pot.
 
 ## Play
 
+[Open Sprout Idle Garden on GitHub Pages](https://wasifsarwar.github.io/Idle-Garden/)
+
 Tap a ripe flower to collect $2. Long-press a pot to move it, or choose **Move**, tap the pot, then tap a marked grass tile. The gardener follows paving connected to the cottage and harvests neighboring blooms. **Land**, **Path**, and **Pot** show legal placements and prices. After the first harvest, each pot also earns one cent per second. These timings and prices are prototype settings.
 
-The game autosaves locally. Open **Garden save** to copy your garden or paste and restore a backup. Away earnings accrue for up to eight hours per absence. A second tab waits while the first garden is open in browsers that support Web Locks.
+The game autosaves locally. Open **Save** to copy your garden or paste and restore a backup. Away earnings accrue for up to eight hours per absence. A second tab waits while the first garden is open in browsers that support Web Locks.
 
 ## Run and publish
 
@@ -20,6 +22,6 @@ godot --headless --path game --export-release Web ../web/index.html
 python3 -m http.server 8000 --directory web
 ```
 
-Open `http://localhost:8000`. To make a single HTML file for a current desktop browser, run `python3 tools/standalone.py web Sprout-Isle.html`. The hosted build uses standard Godot web files and a stable browser storage location. Local-file storage varies by browser.
+Open `http://localhost:8000`. To make a single HTML file for a current desktop browser, run `python3 tools/standalone.py web Sprout-Idle-Garden.html`. The hosted build uses standard Godot web files and a stable browser storage location. Local-file storage varies by browser.
 
-The Pages workflow builds from source on pushes to main. Select **GitHub Actions** as the publishing source in the repository's Pages settings.
+The Pages workflow builds from source on pushes to main. After the phone playtest passes, it publishes the export to the Pages source branch, `gh-pages`, and requests a Pages build.

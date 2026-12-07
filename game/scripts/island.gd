@@ -30,6 +30,8 @@ var toast := ""
 var toast_until := 0
 var last_draw := -1
 var last_write := 0
+const SAVE_NAME := "sprout-idle-garden-%d.json"
+const V1_SAVE_NAME := "sprout-isle-%d.json"
 var save_directory := "user://"
 var revision := 0
 var storage_error := ""
@@ -53,18 +55,19 @@ func _ready() -> void:
 	camera.keep_aspect=Camera3D.KEEP_HEIGHT
 	var light:=DirectionalLight3D.new()
 	add_child(light)
-	light.rotation_degrees=Vector3(-58,-32,0)
-	light.light_color=Color("#fff1d8")
-	light.light_energy=0.79
+	light.rotation_degrees=Vector3(-62,-32,0)
+	light.light_color=Color("#fff5e9")
+	light.light_energy=0.62
 	light.shadow_enabled=true
 	light.directional_shadow_max_distance=22
 	light.shadow_bias=0.06
 	var environment:=Environment.new()
 	environment.background_mode=Environment.BG_COLOR
-	environment.background_color=Color("#b2dcd5")
+	environment.background_color=Color("#afe4ec")
 	environment.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR
-	environment.ambient_light_color=Color("#fff9ee")
-	environment.ambient_light_energy=.84
+	environment.ambient_light_color=Color("#e9edff")
+	environment.ambient_light_energy=.42
+	environment.reflected_light_source=Environment.REFLECTION_SOURCE_DISABLED
 	var sky:=WorldEnvironment.new()
 	sky.environment=environment
 	add_child(sky)
@@ -82,17 +85,18 @@ func _ready() -> void:
 
 func _load_save(stamp:int) -> void:
 	var found:=false
-	for slot in [0,1]:
-		var path:=save_directory.path_join("sprout-isle-%d.json"%slot)
-		if not FileAccess.file_exists(path):
-			continue
-		found=true
-		var parser:=JSON.new()
-		if parser.parse(FileAccess.get_file_as_string(path))!=OK: continue
-		var data: Variant=parser.data
-		if data is Dictionary and Garden._whole(data.get("revision"),1,Garden.MAX_MONEY) and data.get("garden") is String:
-			if int(data.revision)>revision and garden.decode(data.garden):
-				revision=int(data.revision)
+	for pattern: String in [SAVE_NAME, V1_SAVE_NAME]:
+		for slot in [0,1]:
+			var path:=save_directory.path_join(pattern % slot)
+			if not FileAccess.file_exists(path):
+				continue
+			found=true
+			var parser:=JSON.new()
+			if parser.parse(FileAccess.get_file_as_string(path))!=OK: continue
+			var data: Variant=parser.data
+			if data is Dictionary and Garden._whole(data.get("revision"),1,Garden.MAX_MONEY) and data.get("garden") is String:
+				if int(data.revision)>revision and garden.decode(data.garden):
+					revision=int(data.revision)
 	if revision==0:
 		garden.start(stamp)
 		if found:
@@ -103,7 +107,7 @@ func save() -> void:
 	if save_blocked:
 		return
 	var next:=revision+1
-	var file:=FileAccess.open(save_directory.path_join("sprout-isle-%d.json"%(next%2)),FileAccess.WRITE)
+	var file:=FileAccess.open(save_directory.path_join(SAVE_NAME % (next % 2)),FileAccess.WRITE)
 	if file==null:
 		storage_error="Saving unavailable. Copy your garden save."
 		return
@@ -148,8 +152,8 @@ func _frame_camera() -> void:
 	for cell:Vector2i in garden.ground:
 		extent=maxf(extent,Vector2(cell.x-middle.x,cell.y-middle.z).length()+.75)
 	if mode=="land": extent+=.62
-	camera.size=maxf(5.25,maxf(extent*1.60/aspect,extent*1.40))
-	camera.position=middle+Vector3(6.8,8.5,8.4)
+	camera.size=maxf(7.10,maxf(extent*1.78/aspect,extent*1.62))
+	camera.position=middle+Vector3(6.8,9.8,8.4)
 	camera.look_at(middle)
 	camera.v_offset=-.08
 

@@ -68,13 +68,26 @@ func run() -> void:
 	var slot:=game.revision%2
 	root.remove_child(game)
 	game.free()
-	var file:=FileAccess.open(args[0].path_join("sprout-isle-%d.json"%slot),FileAccess.WRITE)
+	var file:=FileAccess.open(args[0].path_join(Island.SAVE_NAME % slot),FileAccess.WRITE)
 	file.store_string("{")
 	file.close()
 	game=Island.new()
 	game.save_directory=args[0]
 	root.add_child(game)
 	check(game.garden.pots.size()==2 and game.garden.goal_claimed,"interrupted save recovery")
+	# Upgrade an actual V1 slot in a separate fresh save directory.
+	var legacy_dir:String=args[0].path_join("legacy")
+	DirAccess.make_dir_recursive_absolute(legacy_dir)
+	var legacy:=FileAccess.open(legacy_dir.path_join(Island.V1_SAVE_NAME % 1),FileAccess.WRITE)
+	legacy.store_string(JSON.stringify({"revision":9,"garden":game.garden.encode()}))
+	legacy.close()
+	var upgraded:=Island.new()
+	upgraded.save_directory=legacy_dir
+	root.add_child(upgraded)
+	check(upgraded.revision==10 and upgraded.garden.pots.size()==2 and upgraded.garden.goal_claimed,"V1 garden survived title change")
+	check(FileAccess.file_exists(legacy_dir.path_join(Island.SAVE_NAME % 0)),"upgraded slot uses current name")
+	root.remove_child(upgraded)
+	upgraded.free()
 	print("Garden checks: ",failures," failures")
 	root.remove_child(game)
 	game.free()

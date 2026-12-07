@@ -1,8 +1,12 @@
 config_version=5
 
 [application]
-config/name="Sprout Isle"
+config/name="Sprout Idle Garden"
+config/version="1.1.0"
+config/description="A single-player isometric flower garden."
+config/icon="res://garden-icon.png"
 config/use_custom_user_dir=true
+; Stable storage location for gardens started in V1.
 config/custom_user_dir_name="sprout-isle"
 run/main_scene="res://Island.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
