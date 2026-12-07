@@ -27,11 +27,12 @@ async function until(read, accepts, label, timeoutMs = 35000, intervalMs = 450) 
 // Godot rotates between two IDBFS save slots. A Firebase account has its own subdirectory.
 async function saveSlots({uid, guestFixture}) {
   const databases = indexedDB.databases ? await indexedDB.databases() : [{name: "/userfs"}];
-  const filename = /^sprout-idle-garden-[01]\.json$/;
+  const directory = uid ? "/userfs/sprout-isle/account-" + uid : "/userfs/sprout-isle";
   const decoder = new TextDecoder();
   let latest = null;
   let updated = 0;
   for (const {name} of databases) {
+    if (name !== "/userfs") continue;
     const db = await new Promise((resolve, reject) => {
       const request = indexedDB.open(name);
       request.onsuccess = () => resolve(request.result);
@@ -43,16 +44,15 @@ async function saveSlots({uid, guestFixture}) {
         const tx = db.transaction("FILE_DATA", guestFixture ? "readwrite" : "readonly");
         tx.oncomplete = resolve;
         tx.onerror = tx.onabort = () => reject(tx.error);
-        const request = tx.objectStore("FILE_DATA").openCursor();
-        request.onsuccess = () => {
-          const cursor = request.result;
-          if (!cursor) return;
-          const parts = String(cursor.key).split("/");
-          const isSlot = filename.test(parts.pop());
-          const account = parts.find(part => part.startsWith("account-"));
-          const belongs = uid ? account === "account-" + uid : account === undefined;
-          if (isSlot && belongs) {
-            const row = cursor.value;
+        const store = tx.objectStore("FILE_DATA");
+        // A cursor walk also reads every shader-cache entry, one callback per record.
+        // Queue both exact keys together so a poll takes one consistent snapshot.
+        for (const slot of [0, 1]) {
+          const key = `${directory}/sprout-idle-garden-${slot}.json`;
+          const request = store.get(key);
+          request.onsuccess = () => {
+            const row = request.result;
+            if (!row) return;
             let envelope;
             try {
               envelope = JSON.parse(decoder.decode(row.contents));
@@ -63,7 +63,7 @@ async function saveSlots({uid, guestFixture}) {
               const revision = (envelope?.revision ?? 0) + 1;
               row.contents = new TextEncoder().encode(JSON.stringify({revision, garden: guestFixture}));
               row.timestamp = new Date();
-              cursor.update(row);
+              store.put(row, key);
               updated++;
             } else if (envelope && (!latest || envelope.revision > latest.revision)) {
               try {
@@ -71,9 +71,8 @@ async function saveSlots({uid, guestFixture}) {
                 latest = {revision: envelope.revision, garden};
               } catch { /* A second slot may contain the last committed garden. */ }
             }
-          }
-          cursor.continue();
-        };
+          };
+        }
       });
     } finally {
       db.close();

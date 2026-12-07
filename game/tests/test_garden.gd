@@ -220,6 +220,7 @@ func test_editor_regressions(directory:String) -> void:
 	drag(game,destination)
 	touch(game,destination,false)
 	check(game.garden.pots.get(bed)==timer and not game.garden.pots.has(starter),"held pot drops at selected location without losing growth")
+	check(game.hud.claim_button.is_visible_in_tree(),"dropping beside the path shows the claim button before the next income tick")
 	# With two workers on the same short sidewalk and one ripe flower, one
 	# collection must update both the bloom and the wallet exactly once.
 	game.garden.ground[Vector2i(0,-1)]="cottage"

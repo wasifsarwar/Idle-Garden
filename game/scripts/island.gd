@@ -860,6 +860,6 @@ func _unhandled_input(event:InputEvent) -> void:
 			if not _move_selected(cell):
 				reset_tool()
 				refresh_marks()
-				update_hud()
+			update_hud()
 		else:
 			interact(pick_cell(location,mode in ["","move","inspect","remove","sell","discard"]))
