@@ -6,25 +6,22 @@ const [engine, directory, baseUrl] = process.argv.slice(2);
 const {setTimeout: pause} = require("node:timers/promises");
 const {phone, openGame, installGuestGarden, waitForGarden, tapAndRender} = require("./browser-harness.cjs");
 
-// Keep storage checks outside the frame timing samples.
-function checkSave(page, accepts, label) {
-  return waitForGarden(page, accepts, label, {timeoutMs: 13750, intervalMs: 250});
-}
-
 async function measure(browser,version,size,fixture) {
   const context=await browser.newContext(phone);
   try {
     const url=baseUrl+"/"+version+"/";
     const page=await context.newPage();
+    // IDBFS flushes asynchronously. Use the normal persistence deadline outside timing samples.
+    const checkSave=(accepts,label)=>waitForGarden(page,accepts,`${version} ${size}: ${label}`);
     await openGame(page,url);
-    await checkSave(page,()=>true,"guest slot");
+    await checkSave(()=>true,"guest slot");
     await page.goto(baseUrl+"/fixture.html"); // Release the Godot write lock before seeding.
     const raw=fixture.save;
     raw.time=Math.floor(Date.now()/1000);
     raw.pots.forEach(p=>p[2]=raw.time+300);
     await installGuestGarden(page,raw);
     await openGame(page,url);
-    await checkSave(page,g=>g.ground.length===raw.ground.length,"fixture");
+    await checkSave(g=>g.ground.length===raw.ground.length,"fixture");
     await page.evaluate(()=>{
       window.gardenPerf={frames:[],input:[]};
       let last=performance.now();
@@ -55,13 +52,13 @@ async function measure(browser,version,size,fixture) {
       await page.mouse.move(...fixture.from);await page.mouse.down();await pause(850);
       await page.mouse.move(...fixture.to,{steps:10});await page.mouse.up();
     });
-    await checkSave(page,g=>g.pots.some(p=>p[0]===1 && p[1]===1),"pot drop");
+    await checkSave(g=>g.pots.some(p=>p[0]===1 && p[1]===1),"pot drop");
     for(const p of fixture.pot) await tap(p);
     await sample("plant",()=>tap(fixture.plant));
-    await checkSave(page,g=>g.pots.some(p=>p[0]===0 && p[1]===1),"plant purchase");
+    await checkSave(g=>g.pots.some(p=>p[0]===0 && p[1]===1),"plant purchase");
     for(const p of fixture.land) await tap(p);
     await sample("land",()=>tap(fixture.shore));
-    await checkSave(page,g=>g.ground.some(p=>p[0]===2 && p[1]===1),"shore purchase");
+    await checkSave(g=>g.ground.some(p=>p[0]===2 && p[1]===1),"shore purchase");
     return result;
   } finally {await context.close();}
 }
@@ -95,7 +92,7 @@ async function verifyAccountRecovery(browser) {
     },{appUrl});
     const page=await context.newPage();
     await openGame(page,appUrl);
-    await checkSave(page,()=>true,"initial local garden for sign-in test");
+    await waitForGarden(page,()=>true,"initial local garden for sign-in test");
     const fixture=JSON.parse(fs.readFileSync(directory+"/controls.json","utf8"));
     await page.touchscreen.tap(...fixture.screens.opening.Save);
     await page.locator("#account-dialog[open]").waitFor();
@@ -112,7 +109,7 @@ async function verifyAccountRecovery(browser) {
     assert.ok(probe.attempts>=2,"both requests reached the browser popup boundary");
     await page.locator("#account-close").tap();
     await page.touchscreen.tap(...fixture.world.starter);
-    await checkSave(page,g=>g.harvests===1,"guest can still harvest after canceling Google");
+    await waitForGarden(page,g=>g.harvests===1,"guest can still harvest after canceling Google");
     console.log(engine+" account UI: blocked Google popup recovered to the email option, actual popup canceled and guest harvest saved.");
   } finally {await context.close();}
 }
