@@ -41,6 +41,9 @@ function assetValue(s) {
   return 400*s.land+200*s.paths+1800*s.pines+3600*s.cottages+
     SPECIES.reduce((n,k,i)=>n+s[k][2]*PRICE[i]/2,0);
 }
+function units(s) {return SPECIES.reduce((n,k)=>n+s[k][1],0);}
+function rate(s) {return s.pines*2+SPECIES.reduce((n,k,i)=>n+s[k][1]*RATE[i],0);}
+function burst(s) {return SPECIES.reduce((n,k,i)=>n+s[k][1]*FASTEST_BLOOM[i],0);}
 function net(f) {return f.idle+f.harvest+f.reward+f.sell-f.buy-f.upgrade;}
 function parse(raw) {
   if (typeof raw!=="string" || raw.length>24000) throw accountingError("Invalid garden save size.");
@@ -72,7 +75,7 @@ function certificate(w) {
   return {cash:w.cash,spent:f.buy+f.upgrade,idle:f.idle,paid:f.harvest,sold:f.sell,reward:f.reward,
     picks:SPECIES.map(k=>w.picks[k]),units,slots:units.reduce((a,b)=>a+b,0),
     assets:assetValue(s),rate:s.pines*2+units.reduce((v,n,i)=>v+n*RATE[i],0),
-    reserve:SPECIES.reduce((n,k)=>n+w.credit[k],0),claimed:w.claimed,at:w.at,origin:w.origin,
+    reserve:w.reserve,claimed:w.claimed,at:w.at,origin:w.origin,
     started:w.started,active:w.active,away:w.away};
 }
 function changes(a,b) {
@@ -100,7 +103,7 @@ function opening(d,stamp) {
   const stock=layout(d);
   return {cash:d.cash,stock,flow:tally(d.flows,FLOW),picks:tally(d.picks,SPECIES),
     credit:Object.fromEntries(SPECIES.map((s,i)=>[s,stock[s][1]*FASTEST_BLOOM[i]])),
-    at:d.time,origin:d.time,started:stamp,claimed:d.goal_claimed,active:d.active_seconds||0,away:d.away_windows||0};
+    reserve:burst(stock),at:d.time,origin:d.time,started:stamp,claimed:d.goal_claimed,active:d.active_seconds||0,away:d.away_windows||0};
 }
 function accountStep(old,d) {
   const stock=layout(d),f=tally(d.flows,FLOW),p=tally(d.picks,SPECIES);
@@ -120,7 +123,13 @@ function accountStep(old,d) {
     if (remaining<0) throw accountingError("The harvest exceeds available bloom time.");
     credit[k]=Math.min(remaining,stock[k][1]*FASTEST_BLOOM[i]);
   }
-  const rate=s=>s.pines*2+SPECIES.reduce((n,k,i)=>n+s[k][1]*RATE[i],0);
+  // The aggregate reserve replenishes once per garden. A transient purchase cannot
+  // recharge the same investment separately for all four species.
+  const peakUnits=Math.min(MAX_FLOWER_UNITS, Math.max(units(old.stock),units(stock))+Math.floor(spend/400));
+  const work=SPECIES.reduce((n,k,i)=>n+(p[k]-old.picks[k])*FASTEST_BLOOM[i],0);
+  const available=old.reserve+Math.min(4*old.reserve,Math.floor(spend/20))+elapsed*peakUnits-work;
+  if(available<0) throw accountingError("The harvest exceeds the island’s production time.");
+  const reserve=Math.min(burst(stock),available);
   const maxRate=Math.min(MAX_IDLE_RATE, Math.max(rate(stock),rate(old.stock))+Math.floor(spend/100));
   const active=d.active_seconds||0, away=d.away_windows||0;
   const played=active-old.active, absences=away-old.away;
@@ -134,7 +143,7 @@ function accountStep(old,d) {
   const reward=f.reward-old.flow.reward;
   if (f.reward>1000 || (old.claimed ? (!d.goal_claimed || reward!==0) : (!d.goal_claimed && reward!==0)))
     throw accountingError("The path reward can only be collected once.");
-  return {...old,cash:d.cash,stock,flow:f,picks:p,credit,at:d.time,claimed:d.goal_claimed,active,away};
+  return {...old,cash:d.cash,stock,flow:f,picks:p,credit,reserve,at:d.time,claimed:d.goal_claimed,active,away};
 }
 export function makeGardenCheckpoint(record,raw,mutation,stamp) {
   const d=parse(raw);
@@ -160,7 +169,9 @@ export function makeGardenCheckpoint(record,raw,mutation,stamp) {
 }
 export function mergeWalletForLayout(record,deviceRaw) {
   const cloud=parse(readGardenCheckpoint(record)), local=parse(deviceRaw);
-  const extraAssets=Math.max(0,assetValue(layout(local))-assetValue(layout(cloud)));
+  const localStock=layout(local),cloudStock=layout(cloud);
+  const extraAssets=Math.max(0,assetValue(localStock)-assetValue(cloudStock),
+    400*(units(localStock)-units(cloudStock)),100*(rate(localStock)-rate(cloudStock)));
   if(extraAssets>cloud.cash) throw accountingError("This layout costs more than the cloud balance can cover. Open the cloud garden to continue.");
   local.flows=tally(cloud.flows,FLOW); local.flows.buy+=extraAssets;
   local.picks=tally(cloud.picks,SPECIES);

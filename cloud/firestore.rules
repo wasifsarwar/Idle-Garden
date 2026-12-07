@@ -16,7 +16,11 @@ service cloud.firestore {
       // and wallet on load. The backend enforces independent upper bounds even if the
       // client changes both copies. Slots are level-weighted, up to five per tile.
       function capacity(p) {
-        return p.slots is int && p.slots>=0 && p.slots<=845 &&
+        let u=p.units;
+        let trees=p.rate-u[0]-3*u[1]-5*u[2]-8*u[3];
+        return u.size()==4 && u[0] is int && u[1] is int && u[2] is int && u[3] is int &&
+          u[0]>=0 && u[1]>=0 && u[2]>=0 && u[3]>=0 && u[0]+u[1]+u[2]+u[3]==p.slots &&
+          trees>=0 && trees<=338 && trees % 2==0 && p.slots is int && p.slots>=0 && p.slots<=845 &&
           p.rate is int && p.rate>=0 && p.rate<=6760 &&
           p.assets is int && p.assets>=0 && p.assets<=6000000 &&
           p.reserve is int && p.reserve>=0 && p.reserve<=14*p.slots;

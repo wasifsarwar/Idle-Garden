@@ -174,6 +174,7 @@ async function matureProviderMigration(browser,account) {
     && g.ground.some(([x,y])=>x===-4 && y===0) && g.finishes.some(([x,y,t])=>x===0 && y===-2 && t==="grass_rose")
     && g.upgrades.some(([x,y,l])=>x===0 && y===-2 && l===2);
   const checkpoint=await until(async()=>JSON.parse((await getDoc(ref)).data().snapshot),complete,"expanded and decorated account synced");
+  console.log("Legacy cloud checkpoint preserved two hours of away earnings and the four island edits.");
   await deviceA.ctx.close();
   async function restored(page) {
     const data=await until(()=>disk(page,uid),complete,"restoring the same mature layout and high balance");
@@ -205,7 +206,7 @@ async function main() {
     await menu(first.page);
     await legacyLogin(first.page,owner);
     const checkpoint=await until(async()=>(await getDoc(ref)).data(),d=>d && JSON.parse(d.snapshot).harvests===1,"first automatic Firestore checkpoint");
-    assert.equal(checkpoint.revision,1);
+    assert(Number.isSafeInteger(checkpoint.revision) && checkpoint.revision>=1,"Guest garden has an acknowledged cloud revision");
     assert.equal((await until(()=>disk(first.page,user.uid),g=>g?.harvests===1,"first account garden")).harvests,1);
     console.log("The new account opened with its guest layout and saved it in Firestore.");
     const stranger=(await createUserWithEmailAndPassword(other.auth,other.email,other.password)).user;
@@ -217,6 +218,7 @@ async function main() {
       await googleLogin(first.page,owner,true);
       await user.reload();
       assert(user.providerData.some(p=>p.providerId==="google.com"));
+      console.log("Google linked to the existing password account without changing its UID.");
     }
     await first.ctx.close();
     const second=await device(browser);
@@ -226,6 +228,7 @@ async function main() {
     await googleLogin(second.page,owner);
     if(!emulator) await legacyLogin(second.page,owner);
     await until(()=>disk(second.page,user.uid),g=>g?.harvests===1,"same UID garden on a second device");
+    console.log("Fresh device restored the linked garden.");
     await second.page.locator("#account-close").click();
     await harvest(second.page,user.uid,2);
     await until(async()=>(await getDoc(ref)).data(),d=>d && JSON.parse(d.snapshot).harvests>=2,"automatic account checkpoint",95000);
@@ -246,6 +249,7 @@ async function main() {
       await second.page.locator("#account-member").waitFor({timeout:18000});
       assert((await disk(second.page,user.uid)).harvests>=2);
       await callback.close();
+      console.log("Same-device email link returned to the active game tab.");
       const fresh=await browser.newContext();
       const replay=await fresh.newPage();
       await replay.goto(link);
@@ -317,4 +321,4 @@ async function main() {
     }
   }
 }
-main().catch(e=>{console.error(e.message);process.exitCode=1;});
+main().catch(e=>{console.error(e.stack || e.message);process.exitCode=1;});

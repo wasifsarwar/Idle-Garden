@@ -102,9 +102,10 @@ async function main() {
     assert.ok(seed.ok,"local legacy fixture "+seed.status);
     const previous=(await getDoc(legacyRef)).data();
     const migrated=checkpoint(previous,legacy);
-    const raised={...migrated,wallet:{...migrated.wallet}};replaceCash(raised,legacy.cash+1);raised.wallet.legacyCash=legacy.cash+1;
+    const raised={...migrated,wallet:{...migrated.wallet},proof:{...migrated.proof}};replaceCash(raised,legacy.cash+1);raised.wallet.legacyCash=legacy.cash+1;
     await assert.rejects(setDoc(legacyRef,raised),denied);
     await setDoc(legacyRef,migrated);
+    console.log("Allowed byte-identical legacy snapshot with its exact original balance.");
     const pinned=(await getDoc(legacyRef)).data();
     assert.equal(pinned.wallet.cash,legacy.cash);assert.equal(pinned.snapshot,oldRaw);
     assert.equal(pinned.wallet.started.toMillis(),previous.updatedAt.toMillis());

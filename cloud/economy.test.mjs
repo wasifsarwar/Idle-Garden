@@ -83,3 +83,18 @@ test("unverified gross turnover cannot expand physical production",()=>{
   d.flows.idle=0;d.flows.harvest=100000000;d.picks.daisy=d.flows.harvest/200;
   assert.throws(()=>save(prior,d),{code:"garden/cash-mismatch"});
 });
+
+test("a pine purchase after a mixed harvest replenishes one island reserve",()=>{
+  const d=fresh();d.cash=10000;
+  d.ground.push([2,0,"grass"],[3,0,"grass"],[4,0,"grass"]);
+  d.pots.push([2,0,1000,"pansy"],[3,0,1000,"tulip"],[4,0,1000,"sunflower"]);
+  const opening=save(null,d);
+  for(const k of Object.keys(d.picks))d.picks[k]=1;
+  d.flows.harvest+=2900;d.cash+=2900;
+  const picked=save(opening,d);
+  assert.equal(picked.proof.reserve,0);
+  d.time++;d.active_seconds++;d.trees=[[1,1]];d.cash-=1800;d.flows.buy+=1800;
+  d.cash+=17;d.flows.idle+=17;
+  const current=save(picked,d);
+  assert.equal(current.proof.reserve,8);
+});
