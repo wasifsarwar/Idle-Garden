@@ -193,7 +193,7 @@ async function signInWithEmailLinks(browser, owner, second) {
   await callback.goto(link);
   await waitForEmailHandoff(callback);
   await second.page.locator("#account-member").waitFor({timeout:18000});
-  assert((await readGarden(second.page,uid)).harvests>=2);
+  await until(() => readGarden(second.page, uid), garden => garden?.harvests >= 2, "active tab restored the email-link account");
   await callback.close();
   console.log("Same-device email link returned to the active game tab.");
   const fresh=await browser.newContext();
@@ -240,78 +240,146 @@ async function verifyOfflineConflict(mobile, owner, ref) {
   console.log("Offline edits remained on the phone until the player resolved the cross-device conflict.");
 }
 
-async function main() {
-  const browser=await chromium.launch({channel:"chrome",args:["--enable-unsafe-swiftshader"]});
-  const owner=createAccountFixture(),other=createAccountFixture();
+async function playAccountSessions(browser, owner, other) {
+  const {user}=await createUserWithEmailAndPassword(owner.auth,owner.email,owner.password);
+  const ref=doc(owner.db,"gardens",user.uid);
+  const first=await device(browser);
+  await harvest(first.page,"",1);
+  await menu(first.page);
+  await legacyLogin(first.page,owner);
+  const checkpoint=await until(async()=>(await getDoc(ref)).data(),d=>d && JSON.parse(d.snapshot).harvests===1,"first automatic Firestore checkpoint");
+  assert(Number.isSafeInteger(checkpoint.revision) && checkpoint.revision>=1,"Guest garden has an acknowledged cloud revision");
+  assert.equal((await until(()=>readGarden(first.page,user.uid),g=>g?.harvests===1,"first account garden")).harvests,1);
+  console.log("The new account opened with its guest layout and saved it in Firestore.");
+  const stranger=(await createUserWithEmailAndPassword(other.auth,other.email,other.password)).user;
+  assert.notEqual(stranger.uid, user.uid, "Owner and stranger have distinct accounts");
+  assert.equal(other.auth.currentUser?.uid, stranger.uid);
+  assert.equal((await getDoc(doc(other.db,"gardens",stranger.uid))).exists(),false);
+  const foreign=doc(other.db,"gardens",user.uid);
+  await assert.rejects(getDoc(foreign),e=>e.code==="permission-denied");
+  await assert.rejects(setDoc(foreign,{...checkpoint,revision:checkpoint.revision+1,mutation:randomUUID(),updatedAt:serverTimestamp()}),e=>e.code==="permission-denied");
+  console.log("Account isolation passed. Firestore denied the stranger both read and write access.");
+  if(emulator) {
+    await googleLogin(first.page,owner,{link:true});
+    await user.reload();
+    assert(user.providerData.some(p=>p.providerId==="google.com"));
+    console.log("Google linked to the existing password account without changing its UID.");
+  }
+  await first.ctx.close();
+  const second=await device(browser);
+  assert.equal((await readGarden(second.page)).harvests,0);
+  await menu(second.page);
+  // A real provider launches on production. The emulator exercises selection/consent with an independent profile.
+  await googleLogin(second.page,owner);
+  if(!emulator) await legacyLogin(second.page,owner);
+  await until(()=>readGarden(second.page,user.uid),g=>g?.harvests===1,"same UID garden on a second device");
+  console.log("Fresh device restored the linked garden.");
+  await second.page.locator("#account-close").click();
+  await harvest(second.page,user.uid,2);
+  await until(async()=>(await getDoc(ref)).data(),d=>d && JSON.parse(d.snapshot).harvests>=2,"automatic account checkpoint",95000);
+  await second.page.reload();
+  await waitForGame(second.page);
+  await menu(second.page);
+  await second.page.locator("#account-member").waitFor();
+  await until(()=>second.page.locator("#account-status").innerText(),s=>s.includes(owner.email) && !/Opening|Connecting/.test(s),"persistent session");
+  await second.page.locator("#account-out").click();
+  await second.page.locator("#account-form").waitFor();
+  await until(()=>readGarden(second.page),g=>g && g.harvests===0,"original guest after sign-out");
+  if (!emulator) {
+    const third=await device(browser);
+    await menu(third.page);
+    await legacyLogin(third.page,owner);
+    await until(()=>readGarden(third.page,user.uid),g=>g?.harvests>=2,"fresh production browser restored automatic save");
+    console.log("Hosted Google provider opened, and the legacy migration flow restored the saved account on a fresh browser.");
+  }
+  console.log("Private saves, guest isolation, persistent sessions and cross-device automatic persistence passed.");
+  return second;
+}
+
+async function prepareEmailDevice(browser, owner) {
+  // Recreate the signed-out phone independently, using the same player controls
+  // and the owner's normal Firestore permissions. The full run reuses its session.
+  const deviceProfile = await device(browser);
+  const page = deviceProfile.page;
+  await harvest(page, "", 1);
+  await harvest(page, "", 2);
+  await menu(page);
+  await legacyLogin(page, owner);
+  const ref = doc(owner.db, "gardens", owner.auth.currentUser.uid);
+  await until(async () => (await getDoc(ref)).data(),
+    record => record && JSON.parse(record.snapshot).harvests >= 2, "seeded guest progress synced");
+  await googleLogin(page, owner, {link: true});
+  await page.locator("#account-out").click();
+  await page.locator("#account-form").waitFor();
+  return deviceProfile;
+}
+
+async function checkEmailAndOfflineSave(browser, owner, deviceProfile) {
+  const mobile = await signInWithEmailLinks(browser, owner, deviceProfile);
   try {
-    const {user}=await createUserWithEmailAndPassword(owner.auth,owner.email,owner.password);
-    const ref=doc(owner.db,"gardens",user.uid);
-    const first=await device(browser);
-    await harvest(first.page,"",1);
-    await menu(first.page);
-    await legacyLogin(first.page,owner);
-    const checkpoint=await until(async()=>(await getDoc(ref)).data(),d=>d && JSON.parse(d.snapshot).harvests===1,"first automatic Firestore checkpoint");
-    assert(Number.isSafeInteger(checkpoint.revision) && checkpoint.revision>=1,"Guest garden has an acknowledged cloud revision");
-    assert.equal((await until(()=>readGarden(first.page,user.uid),g=>g?.harvests===1,"first account garden")).harvests,1);
-    console.log("The new account opened with its guest layout and saved it in Firestore.");
-    const stranger=(await createUserWithEmailAndPassword(other.auth,other.email,other.password)).user;
-    assert.notEqual(stranger.uid, user.uid, "Owner and stranger have distinct accounts");
-    assert.equal(other.auth.currentUser?.uid, stranger.uid);
-    assert.equal((await getDoc(doc(other.db,"gardens",stranger.uid))).exists(),false);
-    const foreign=doc(other.db,"gardens",user.uid);
-    await assert.rejects(getDoc(foreign),e=>e.code==="permission-denied");
-    await assert.rejects(setDoc(foreign,{...checkpoint,revision:checkpoint.revision+1,mutation:randomUUID(),updatedAt:serverTimestamp()}),e=>e.code==="permission-denied");
-    console.log("Account isolation passed. Firestore denied the stranger both read and write access.");
-    if(emulator) {
-      await googleLogin(first.page,owner,{link:true});
-      await user.reload();
-      assert(user.providerData.some(p=>p.providerId==="google.com"));
-      console.log("Google linked to the existing password account without changing its UID.");
+    await verifyOfflineConflict(mobile, owner, doc(owner.db, "gardens", owner.auth.currentUser.uid));
+  } finally {
+    await mobile.context().close();
+  }
+}
+
+async function removeFixture(account, ownsGarden) {
+  try {
+    const user = account.auth.currentUser;
+    if (user) {
+      if (ownsGarden) await deleteDoc(doc(account.db, "gardens", user.uid));
+      await deleteUser(user);
     }
-    await first.ctx.close();
-    const second=await device(browser);
-    assert.equal((await readGarden(second.page)).harvests,0);
-    await menu(second.page);
-    // A real provider launches on production. The emulator exercises selection/consent with an independent profile.
-    await googleLogin(second.page,owner);
-    if(!emulator) await legacyLogin(second.page,owner);
-    await until(()=>readGarden(second.page,user.uid),g=>g?.harvests===1,"same UID garden on a second device");
-    console.log("Fresh device restored the linked garden.");
-    await second.page.locator("#account-close").click();
-    await harvest(second.page,user.uid,2);
-    await until(async()=>(await getDoc(ref)).data(),d=>d && JSON.parse(d.snapshot).harvests>=2,"automatic account checkpoint",95000);
-    await second.page.reload();
-    await waitForGame(second.page);
-    await menu(second.page);
-    await second.page.locator("#account-member").waitFor();
-    await until(()=>second.page.locator("#account-status").innerText(),s=>s.includes(owner.email) && !/Opening|Connecting/.test(s),"persistent session");
-    await second.page.locator("#account-out").click();
-    await second.page.locator("#account-form").waitFor();
-    await until(()=>readGarden(second.page),g=>g && g.harvests===0,"original guest after sign-out");
-    if(emulator) {
-      const mobile = await signInWithEmailLinks(browser, owner, second);
-      await verifyOfflineConflict(mobile, owner, ref);
-      await mobile.context().close();
-      await matureProviderMigration(browser,other);
-    } else {
-      const third=await device(browser);
-      await menu(third.page);
-      await legacyLogin(third.page,owner);
-      await until(()=>readGarden(third.page,user.uid),g=>g?.harvests>=2,"fresh production browser restored automatic save");
-      console.log("Hosted Google provider opened, and the legacy migration flow restored the saved account on a fresh browser.");
+  } finally {
+    await deleteApp(account.app);
+  }
+}
+
+async function withAccountFixtures(browser, {testIsolation = false}, play) {
+  const owner = createAccountFixture();
+  const stranger = testIsolation ? createAccountFixture() : null;
+  try {
+    await play(owner, stranger);
+  } finally {
+    try {
+      // Stop open tabs and their autosaves before deleting the disposable records.
+      await Promise.all(browser.contexts().map(context => context.close()));
+    } finally {
+      const cleanup = [removeFixture(owner, true)];
+      if (stranger) cleanup.push(removeFixture(stranger, emulator));
+      const results = await Promise.allSettled(cleanup);
+      for (const result of results) if (result.status === "rejected") throw result.reason;
     }
-    console.log("Private saves, guest isolation, persistent sessions and cross-device automatic persistence passed.");
+  }
+}
+
+async function main() {
+  const scenario = process.argv[3] || "all";
+  assert.ok(["all", "sessions", "email", "migration"].includes(scenario), "Unknown account scenario: " + scenario);
+  if (!emulator) assert.ok(["all", "sessions"].includes(scenario), "Email and migration fixtures require the emulator");
+  const browser = await chromium.launch({channel: "chrome", args: ["--enable-unsafe-swiftshader"]});
+  try {
+    if (scenario === "all" || scenario === "sessions") {
+      await withAccountFixtures(browser, {testIsolation: true}, async (owner, stranger) => {
+        const second = await playAccountSessions(browser, owner, stranger);
+        if (emulator && scenario === "all") await checkEmailAndOfflineSave(browser, owner, second);
+      });
+    }
+    if (scenario === "email") {
+      await withAccountFixtures(browser, {}, async owner => {
+        await createUserWithEmailAndPassword(owner.auth, owner.email, owner.password);
+        const second = await prepareEmailDevice(browser, owner);
+        await checkEmailAndOfflineSave(browser, owner, second);
+      });
+    }
+    if (emulator && (scenario === "all" || scenario === "migration")) {
+      await withAccountFixtures(browser, {}, async legacy => {
+        await createUserWithEmailAndPassword(legacy.auth, legacy.email, legacy.password);
+        await matureProviderMigration(browser, legacy);
+      });
+    }
   } finally {
     await browser.close();
-    for(const item of [owner,other]) {
-      const user=item.auth.currentUser;
-      try {
-        if(user) {
-          if(item===owner || emulator) await deleteDoc(doc(item.db,"gardens",user.uid));
-          await deleteUser(user);
-        }
-      } finally {await deleteApp(item.app);}
-    }
   }
 }
 main().catch(e=>{console.error(e.stack || e.message);process.exitCode=1;});

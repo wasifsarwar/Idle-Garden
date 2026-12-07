@@ -29,7 +29,7 @@ async function playStarterIsland(page, fixture) {
   const world = fixture.world;
   const {tap, button, choose} = gardenControls(page, fixture);
   await waitForGarden(page,s=>s.pots.length===1,"starter island");
-  await page.waitForTimeout(3500);
+  await waitForGarden(page, g => Math.floor(Date.now() / 1000) >= g.pots[0][2], "starter daisy is ripe");
   await tap(world.starter);
   const harvested=await waitForGarden(page,s=>s.harvests===1,"first harvest");
   await dragPot(page,world.starter,world.invalid_drop,{cancel:true});
@@ -59,7 +59,7 @@ async function playStarterIsland(page, fixture) {
   console.log("Passed first harvest, long-press carrying, sticky shoreline purchases and local autosave.");
 }
 
-async function editMatureIsland(page, fixture) {
+async function plantFlowerbeds(page, fixture) {
   const world = fixture.world;
   const {tap, button, choose} = gardenControls(page, fixture);
   await choose("edit","Edit","Inspect");
@@ -84,6 +84,11 @@ async function editMatureIsland(page, fixture) {
   await choose("mature_flowers","Flowers","Sunflower");
   await tap(world.mature_empty_two);
   await waitForGarden(page,s=>s.pots.some(p=>p[3]==="sunflower"),"plant level-five sunflower");
+}
+
+async function landscapeIsland(page, fixture) {
+  const world = fixture.world;
+  const {tap, button, choose} = gardenControls(page, fixture);
   await choose("mature_buildings","Buildings","Cottage");
   await tap(world.mature_cottage);
   await waitForGarden(page,s=>s.ground.some(([x,z,k])=>x===-1 && z===2 && k==="cottage"),"build house without free sidewalk");
@@ -107,41 +112,65 @@ async function editMatureIsland(page, fixture) {
   }
 }
 
-async function verifyReopenedIsland(page, fixture) {
-  const restored=await waitForGarden(page,s=>s.ground.length===53 && s.finishes.length===2,"expanded decorated island after reopening");
-  assert.equal(restored.look,"feminine");
-  assert.equal(restored.pronouns,"they/them");
-  assert.deepEqual(restored.upgrades,[[0,-2,2]]);
-  assert.ok(restored.pots.some(p=>p[3]==="tulip") && restored.pots.some(p=>p[3]==="sunflower"));
-  console.log("Passed mature migration, both new species, upgrading, finishes, selling, moving across old bounds, cottage, avatar, and reopen.");
-  await testPostcard(page,fixture);
+function verifyFlowerbeds(garden) {
+  assert.deepEqual(garden.upgrades, [[0, -2, 2]]);
+  assert.ok(garden.finishes.some(([x, y, finish]) => x === 0 && y === -2 && finish === "grass_rose"));
+  assert.ok(garden.finishes.some(([x, y, finish]) => x === 2 && y === 0 && finish === "path_brick"));
+  for (const species of ["tulip", "sunflower"]) {
+    assert.ok(garden.pots.some(pot => pot[3] === species), "Restored " + species);
+  }
+}
+
+async function runScenario(browser, name, fixture, url) {
+  const context = await browser.newContext(phone);
+  try {
+    const page = await context.newPage();
+    await openGame(page, url);
+    if (name === "starter") {
+      await checkWebExport(page);
+      await playStarterIsland(page, fixture);
+      return;
+    }
+
+    // Let the game create its save slots, then close it before installing the starting garden.
+    await waitForGarden(page, garden => garden.pots.length === 1, "initial guest slot");
+    await page.route("**/__qa_profile__", route => route.fulfill({contentType: "text/html", body: "Fixture setup"}));
+    await page.goto(new URL("__qa_profile__", url).href);
+    const planting = name === "flowerbeds";
+    await installGuestGarden(page, planting ? fixture.legacy : fixture.planted);
+    await openGame(page, url);
+    await waitForGarden(page, g => g.version >= 5 && g.ground.length === 49, "populated island");
+    if (planting) await plantFlowerbeds(page, fixture);
+    else await landscapeIsland(page, fixture);
+
+    await page.close();
+    const reopened = await context.newPage();
+    await openGame(reopened, url);
+    const size = planting ? 49 : 53;
+    const saved = await waitForGarden(reopened, g => g.ground.length === size && g.finishes.length === 2, "reopened island");
+    verifyFlowerbeds(saved);
+    if (!planting) {
+      assert.equal(saved.look, "feminine");
+      assert.equal(saved.pronouns, "they/them");
+      assert.ok(saved.ground.some(([x, y, kind]) => x === -1 && y === 2 && kind === "cottage"));
+      assert.equal(saved.trees.length, 0);
+      await testPostcard(reopened, fixture);
+    }
+    console.log("Passed", name, "and preserved the island after reopening.");
+  } finally {
+    await context.close();
+  }
 }
 
 async function main() {
-  const fixture = mobileFixture();
   const url = process.argv[2] || "http://127.0.0.1:8000";
-  const browser = await chromium.launch({channel:"chrome", args:["--enable-unsafe-swiftshader"]});
+  const scenarios = ["starter", "flowerbeds", "landscaping"];
+  const selected = process.argv[3] ? [process.argv[3]] : scenarios;
+  for (const name of selected) assert.ok(scenarios.includes(name), "Unknown garden scenario: " + name);
+  const fixture = mobileFixture();
+  const browser = await chromium.launch({channel: "chrome", args: ["--enable-unsafe-swiftshader"]});
   try {
-    const context = await browser.newContext(phone);
-    const starter = await context.newPage();
-    await openGame(starter, url);
-    await checkWebExport(starter);
-    await playStarterIsland(starter, fixture);
-    await starter.close();
-
-    // Install the old save before Godot opens its write lock.
-    const mature = await context.newPage();
-    await mature.route("**/__qa_profile__", route => route.fulfill({contentType:"text/html", body:"Fixture setup"}));
-    await mature.goto(new URL("__qa_profile__", url).href);
-    await installGuestGarden(mature, fixture.legacy);
-    await openGame(mature, url);
-    await waitForGarden(mature, garden => garden.version>=5 && garden.ground.length===49, "mature V2 island migration");
-    await editMatureIsland(mature, fixture);
-    await mature.close();
-
-    const reopened = await context.newPage();
-    await openGame(reopened, url);
-    await verifyReopenedIsland(reopened, fixture);
+    for (const name of selected) await runScenario(browser, name, fixture, url);
   } finally {
     await browser.close();
   }

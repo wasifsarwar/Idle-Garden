@@ -5,12 +5,80 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+defaults:
+  run:
+    shell: bash
 env:
+  GODOT_VERSION: 4.7.2
+  FIREBASE_VERSION: 11.10.0
+  FIREBASE_TOOLS_VERSION: 14.22.0
+  PLAYWRIGHT_VERSION: 1.57.0
   FIRESTORE_CACHE_KEY: linux-firebase-tools-14.22.0-firestore-1.19.8
+  BASELINE_GAME: 6fad962aca9e60131714471106b7241d0fbce8fd9fbec64629971f7dcc8335b5
+  BASELINE_SITE: 048fcef3d1f20826e748fa36f89fab9852ebbf732220bd951b8944892833217c
 concurrency:
   group: garden-pages
   cancel-in-progress: true
+
 jobs:
+  build:
+    name: Build Pages artifact
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - &source
+        name: Download source at the workflow commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" | tar -xz --strip-components=1
+      - uses: ./.github/actions/setup-godot
+        with:
+          version: ${{ env.GODOT_VERSION }}
+          web: 'true'
+      - name: Export game and check engine transports
+        run: |
+          godot --headless --path game --import
+          mkdir -p web
+          godot --headless --path game --export-release Web ../web/index.html
+          test -s web/index.wasm && test -s web/index.pck
+          python3 tools/prepare_web.py web
+          GARDEN_RUNTIME_EXPORT=web node --test tools/test-runtime-loader.cjs
+      - name: Bundle account client
+        run: |
+          npm install --prefix "$RUNNER_TEMP/garden-build" --no-audit --no-fund "firebase@$FIREBASE_VERSION" esbuild@0.25.12
+          NODE_PATH="$RUNNER_TEMP/garden-build/node_modules" node tools/build-accounts.cjs web
+      - name: Cache the reference profiling board
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/baseline-board/baseline.json
+          key: garden-profile-board-${{ env.BASELINE_GAME }}-${{ env.GODOT_VERSION }}-${{ hashFiles('tools/profile-layout.gd', 'tools/ci/prepare-profile.sh') }}
+      - name: Generate mobile controls and profiling boards
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/ci/prepare-profile.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mobile-fixtures
+          path: profile
+          if-no-files-found: error
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web
+
+  native:
+    name: Native game and packaging tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - *source
+      - uses: ./.github/actions/setup-godot
+        with:
+          version: ${{ env.GODOT_VERSION }}
+      - run: python3 tools/test_web_export.py
+      - run: python3 tools/check-game.py --jobs 2
+
   emulator:
     name: Prepare Firestore emulator cache
     runs-on: ubuntu-latest
@@ -24,187 +92,124 @@ jobs:
           key: ${{ env.FIRESTORE_CACHE_KEY }}
       - name: Download on a cold cache
         if: steps.jars.outputs.cache-hit != 'true'
-        run: npm exec --yes --package=firebase-tools@14.22.0 -- firebase setup:emulators:firestore
-      - name: Verify the emulator before sharing it with both test jobs
+        run: npm exec --yes --package="firebase-tools@$FIREBASE_TOOLS_VERSION" -- firebase setup:emulators:firestore
+      - name: Verify the emulator before sharing it
         run: test -s "$HOME/.cache/firebase/emulators/cloud-firestore-emulator-v1.19.8.jar"
+
   wallet:
     needs: emulator
     timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
-      - name: Download wallet validation sources
-        run: |
-          curl -fsSL --retry 3 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" | tar -xz --strip-components=1
-      - uses: actions/setup-java@v4
+      - *source
+      - run: node --test cloud/*.test.mjs
+      - &java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
-      - uses: actions/cache/restore@v4
+      - &firestore
+        name: Restore Firestore emulator
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/firebase/emulators
           key: ${{ env.FIRESTORE_CACHE_KEY }}
-      - name: Check new and migrated wallets in Firestore
+      - name: Cache Firebase npm downloads
+        uses: actions/cache@v4
+        with: &firebase_packages
+          path: ~/.cache/sprout-qa-npm
+          key: firebase-qa-npm-${{ runner.os }}-${{ env.FIREBASE_VERSION }}-${{ env.FIREBASE_TOOLS_VERSION }}
+      - name: Verify wallet rules on new and migrated gardens
         run: |
-          set -euo pipefail
-          npm install --prefix "$RUNNER_TEMP/wallet" --no-audit --no-fund firebase@11.10.0 firebase-tools@14.22.0
-          node --test cloud/*.test.mjs
+          npm install --prefix "$RUNNER_TEMP/wallet" --cache "$HOME/.cache/sprout-qa-npm" --prefer-offline --no-audit --no-fund "firebase@$FIREBASE_VERSION" "firebase-tools@$FIREBASE_TOOLS_VERSION"
           export NODE_PATH="$RUNNER_TEMP/wallet/node_modules"
-          "$RUNNER_TEMP/wallet/node_modules/.bin/firebase" emulators:exec --project demo-sprout-garden --only auth,firestore 'node cloud/economy-rules-test.cjs'
-  build:
-    timeout-minutes: 35
+          "$NODE_PATH/.bin/firebase" emulators:exec --project demo-sprout-garden --only auth,firestore 'node cloud/economy-rules-test.cjs'
+
+  garden:
+    name: Garden · ${{ matrix.scenario }}
+    needs: build
+    timeout-minutes: 20
     runs-on: ubuntu-latest
-    env:
-      GODOT_VERSION: 4.7.2
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [starter, flowerbeds, landscaping]
     steps:
-      - name: Download the source for this commit
-        run: |
-          curl --fail --location --retry 3 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" -o "$RUNNER_TEMP/garden-src.tgz"
-          tar -xzf "$RUNNER_TEMP/garden-src.tgz" --strip-components=1
-      - name: Install Godot and web templates
-        shell: bash
-        run: |
-          set -eu
-          release="https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-stable"
-          editor="Godot_v${GODOT_VERSION}-stable_linux.x86_64"
-          curl --fail --location --retry 3 "$release/$editor.zip" -o "$RUNNER_TEMP/editor.zip"
-          unzip -q "$RUNNER_TEMP/editor.zip" -d "$RUNNER_TEMP"
-          ln -s "$RUNNER_TEMP/$editor" "$RUNNER_TEMP/godot"
-          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-          curl --fail --location --retry 3 "$release/Godot_v${GODOT_VERSION}-stable_export_templates.tpz" -o "$RUNNER_TEMP/templates.tpz"
-          template_dir="$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
-          mkdir -p "$template_dir"
-          unzip -jq "$RUNNER_TEMP/templates.tpz" templates/web_nothreads_release.zip templates/web_nothreads_debug.zip templates/version.txt -d "$template_dir"
-      - name: Test and export
-        run: |
-          set -euo pipefail
-          python3 tools/test_web_export.py
-          python3 tools/check-game.py
-          mkdir -p web
-          godot --headless --path game --export-release Web ../web/index.html
-          test -s web/index.wasm && test -s web/index.pck
-          python3 tools/prepare_web.py web
-          GARDEN_RUNTIME_EXPORT=web node --test tools/test-runtime-loader.cjs
-      - name: Bundle the account client
-        run: |
-          npm install --prefix "$RUNNER_TEMP/garden-build" --no-audit --no-fund firebase@11.10.0 esbuild@0.25.12
-          NODE_PATH="$RUNNER_TEMP/garden-build/node_modules" node tools/build-accounts.cjs web
-      - name: Prepare matching mobile profiling boards
-        run: |
-          set -euo pipefail
-          mkdir -p profile "$RUNNER_TEMP/baseline-source"
-          reference=6fad962aca9e60131714471106b7241d0fbce8fd9fbec64629971f7dcc8335b5
-          curl -fsSL --retry 3 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/tarball/$reference" | tar -xz --strip-components=1 -C "$RUNNER_TEMP/baseline-source"
-          godot --headless --path "$RUNNER_TEMP/baseline-source/game" --import
-          godot --headless --path "$RUNNER_TEMP/baseline-source/game" --script "$PWD/tools/profile-layout.gd" -- "$(mktemp -d)" "$PWD/profile/baseline.json"
-          godot --headless --path game --script "$PWD/tools/profile-layout.gd" -- "$(mktemp -d)" "$PWD/profile/candidate.json"
-          godot --headless --path game --script tests/mobile_fixture.gd -- "$(mktemp -d)" "$PWD/profile/controls.json"
-          cp tools/profile-mobile.cjs tools/profile-startup.cjs tools/browser-harness.cjs profile/
-          test -s profile/baseline.json && test -s profile/candidate.json
-      - uses: actions/upload-artifact@v4
+      - *source
+      - &fixtures
+        uses: actions/download-artifact@v4
         with:
-          name: mobile-tools
+          name: mobile-fixtures
           path: profile
-      - uses: actions/upload-pages-artifact@v3
+      - &export
+        uses: actions/download-artifact@v4
         with:
-          path: web
-  playtest:
+          name: github-pages
+          path: artifact
+      - name: Play the exported game
+        env:
+          SCENARIO: ${{ matrix.scenario }}
+        run: bash tools/ci/playtest.sh garden "$SCENARIO"
+
+  accounts:
+    name: Accounts · ${{ matrix.scenario }}
     needs: [build, emulator]
     timeout-minutes: 20
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        suite: [garden, accounts]
+        scenario: [sessions, email, migration]
     steps:
-      - name: Get test sources
-        run: |
-          curl -fsSL --retry 3 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" | tar -xz --strip-components=1
-      - uses: actions/download-artifact@v4
-        with:
-          name: mobile-tools
-          path: profile
-      - uses: actions/download-artifact@v4
-        with:
-          name: github-pages
-          path: artifact
-      - uses: actions/setup-java@v4
-        if: matrix.suite == 'accounts'
-        with:
-          distribution: temurin
-          java-version: "21"
-      - name: Restore the shared Firestore emulator
-        if: matrix.suite == 'accounts'
+      - *source
+      - *fixtures
+      - *export
+      - *java
+      - *firestore
+      - name: Reuse Firebase npm downloads when available
         uses: actions/cache/restore@v4
-        with:
-          path: ~/.cache/firebase/emulators
-          key: ${{ env.FIRESTORE_CACHE_KEY }}
-      - name: Test the exported game
+        with: *firebase_packages
+      - name: Exercise account saves in an isolated emulator
         env:
-          SUITE: ${{ matrix.suite }}
-        run: |
-          set -euo pipefail
-          mkdir -p web
-          tar -xf artifact/artifact.tar -C web
-          export NODE_PATH="$RUNNER_TEMP/garden-qa/node_modules"
-          export GARDEN_MOBILE_FIXTURE="$PWD/profile/controls.json"
-          python3 -m http.server 8000 --bind 127.0.0.1 --directory web > "$RUNNER_TEMP/server.log" 2>&1 &
-          server=$!
-          trap 'kill "$server"' EXIT
-          if [[ "$SUITE" == garden ]]; then
-            npm install --prefix "$RUNNER_TEMP/garden-qa" --no-audit --no-fund playwright@1.57.0
-            node tools/browser-test.cjs
-          else
-            npm install --prefix "$RUNNER_TEMP/garden-qa" --no-audit --no-fund playwright@1.57.0 firebase@11.10.0 firebase-tools@14.22.0
-            "$RUNNER_TEMP/garden-qa/node_modules/.bin/firebase" emulators:exec --project demo-sprout-garden --only auth,firestore 'node tools/accounts-test.cjs "http://127.0.0.1:8000/?emulator=1"'
-          fi
+          SCENARIO: ${{ matrix.scenario }}
+        run: bash tools/ci/playtest.sh accounts "$SCENARIO"
+
   profile:
+    name: Browser profile · ${{ matrix.suite }}
     needs: build
     timeout-minutes: 20
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - engine: chrome
-            os: ubuntu-latest
-          - engine: webkit
-            os: macos-15
-    runs-on: ${{ matrix.os }}
+          - {suite: startup, os: ubuntu-latest}
+          - {suite: chrome, os: ubuntu-latest}
+          - {suite: webkit, os: macos-15}
     steps:
-      - uses: actions/download-artifact@v4
+      - *source
+      - *fixtures
+      - *export
+      - name: Cache WebKit for the pinned Playwright version
+        if: matrix.suite == 'webkit'
+        uses: actions/cache@v4
         with:
-          name: mobile-tools
-          path: profile
-      - uses: actions/download-artifact@v4
-        with:
-          name: github-pages
-          path: artifact
-      - name: Compare v2.1 and v2.2 on starter and populated islands
+          path: ~/Library/Caches/ms-playwright
+          key: webkit-${{ matrix.os }}-${{ runner.arch }}-${{ env.PLAYWRIGHT_VERSION }}
+      - name: Compare baseline and candidate in isolation
         env:
-          ENGINE: ${{ matrix.engine }}
-        run: |
-          set -euo pipefail
-          mkdir -p served/baseline served/candidate
-          reference=048fcef3d1f20826e748fa36f89fab9852ebbf732220bd951b8944892833217c
-          curl -fsSL --retry 3 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/tarball/$reference" | tar -xz --strip-components=1 -C served/baseline
-          tar -xf artifact/artifact.tar -C served/candidate
-          echo '<!doctype html><title>Garden test fixture</title>' > served/fixture.html
-          npm install --prefix "$RUNNER_TEMP/bench" --no-audit --no-fund playwright@1.57.0
-          export NODE_PATH="$RUNNER_TEMP/bench/node_modules"
-          if [[ "$ENGINE" == webkit ]]; then "$RUNNER_TEMP/bench/node_modules/.bin/playwright" install webkit; fi
-          python3 -m http.server 8280 --bind 127.0.0.1 --directory served > "$RUNNER_TEMP/http.log" 2>&1 &
-          server=$!
-          trap 'kill "$server"' EXIT
-          if [[ "$ENGINE" == chrome ]]; then
-            node profile/profile-startup.cjs served/baseline served/candidate profile/profile-startup.json
-          fi
-          node profile/profile-mobile.cjs "$ENGINE" profile http://127.0.0.1:8280
+          SUITE: ${{ matrix.suite }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/ci/profile.sh "$SUITE"
       - uses: actions/upload-artifact@v4
         with:
-          name: mobile-timings-${{ matrix.engine }}
-          path: profile/profile-*.json
+          name: mobile-timings-${{ matrix.suite }}
+          path: profile/profile-${{ matrix.suite }}.json
+          if-no-files-found: error
+
   publish:
     timeout-minutes: 20
-    needs: [build, playtest, profile, wallet]
+    needs: [build, native, garden, accounts, profile, wallet]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -244,10 +249,10 @@ jobs:
         run: |
           set -euo pipefail
           tar -xf artifact/artifact.tar ./index.html 2>/dev/null || tar -xf artifact/artifact.tar index.html
-          pack=$(grep -oE 'garden-[0-9a-f]{16}\.pck' index.html | head -1)
           url="https://wasifsarwar.github.io/Idle-Garden/?build=$GITHUB_SHA"
-          timeout 10m bash -c 'until curl -fsSL "$1" | grep -F "$2" >/dev/null; do sleep 10; done' _ "$url" "$pack"
+          # Account-only releases may ship the same game pack. Match the whole tested entry point.
+          timeout 10m bash -c 'until curl -fsSL --max-time 15 "$1" -o "$2" && cmp -s index.html "$2"; do sleep 5; done' _ "$url" "$RUNNER_TEMP/live.html"
           curl --fail --location --retry 3 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" -o "$RUNNER_TEMP/src.tgz"
           tar -xzf "$RUNNER_TEMP/src.tgz" --strip-components=1
-          npm install --prefix "$RUNNER_TEMP/garden-qa" --no-audit --no-fund playwright@1.57.0 firebase@11.10.0
+          npm install --prefix "$RUNNER_TEMP/garden-qa" --no-audit --no-fund "playwright@$PLAYWRIGHT_VERSION" "firebase@$FIREBASE_VERSION"
           NODE_PATH="$RUNNER_TEMP/garden-qa/node_modules" node tools/accounts-test.cjs "$url"

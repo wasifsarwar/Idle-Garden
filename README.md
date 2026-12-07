@@ -58,4 +58,18 @@ NODE_PATH=/tmp/garden-tools/node_modules node tools/build-accounts.cjs web
 python3 -m http.server 8000 --directory web
 ```
 
-Open `http://localhost:8000`. For an offline, local-save desktop copy, run `python3 tools/standalone.py web Sprout-Idle-Garden.html`. The release workflow tests the game, private saves and wallet rules before publishing to `gh-pages`. Its phone-sized Chrome and WebKit tests cover both starter and populated islands. A separate Chrome benchmark measures cold and returning startup against the previous release.
+Open `http://localhost:8000`. For an offline, local-save desktop copy, run `python3 tools/standalone.py web Sprout-Idle-Garden.html`.
+
+## Release checks
+
+Every push to `main` builds the Pages export once. Native tests run alongside the export. Once the artifact is ready, separate runners play it and measure it.
+
+| Check | Parallel work |
+| --- | --- |
+| Garden | Starter island, planting and upgrades, landscaping and postcards. Each scenario reopens its saved garden. |
+| Accounts | Sign-in and private saves, email links and offline conflicts, and migration of an existing account. Each job has its own Firebase emulators. |
+| Performance | Chrome startup, Chrome frame timings, and WebKit frame timings. Baseline and candidate samples run sequentially within each benchmark on the same runner. |
+
+The publish job requires every check, including Firestore wallet rules, to pass. It publishes the same artifact the browsers tested. When hosted account verification is requested, it waits for the live HTML to match that artifact before opening the game.
+
+To reproduce one browser job against a local export and server, pass its scenario name. For example, `node tools/browser-test.cjs http://127.0.0.1:8000/ flowerbeds` runs the planting checks. The equivalent account command inside the Auth and Firestore emulators is `node tools/accounts-test.cjs "http://127.0.0.1:8000/?emulator=1" email`. Omitting the scenario runs the full suite. Use `python3 tools/check-game.py --jobs 1` for serial native debugging.

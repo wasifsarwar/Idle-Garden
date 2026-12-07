@@ -1,0 +1,54 @@
+name: Set up Godot on Linux
+description: Restore the pinned editor and, for the build job, its web export templates
+inputs:
+  version:
+    description: Godot stable release number
+    required: true
+  web:
+    description: Install the web export templates
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Cache the editor
+      id: editor
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/sprout-godot/${{ inputs.version }}/godot
+        key: godot-editor-linux-x64-${{ inputs.version }}-v1
+    - name: Install the editor
+      if: steps.editor.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        release="https://github.com/godotengine/godot-builds/releases/download/${VERSION}-stable"
+        editor="Godot_v${VERSION}-stable_linux.x86_64"
+        curl -fsSL --retry 3 "$release/$editor.zip" -o "$RUNNER_TEMP/editor.zip"
+        unzip -q "$RUNNER_TEMP/editor.zip" -d "$RUNNER_TEMP"
+        install -D -m 755 "$RUNNER_TEMP/$editor" "$HOME/.cache/sprout-godot/$VERSION/godot"
+    - name: Add Godot to the path
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+      run: echo "$HOME/.cache/sprout-godot/$VERSION" >> "$GITHUB_PATH"
+    - name: Cache the web templates
+      id: templates
+      if: inputs.web == 'true'
+      uses: actions/cache@v4
+      with:
+        path: ~/.local/share/godot/export_templates/${{ inputs.version }}.stable
+        key: godot-web-templates-${{ inputs.version }}-nothreads-v1
+    - name: Install the web templates
+      if: inputs.web == 'true' && steps.templates.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        release="https://github.com/godotengine/godot-builds/releases/download/${VERSION}-stable"
+        curl -fsSL --retry 3 "$release/Godot_v${VERSION}-stable_export_templates.tpz" -o "$RUNNER_TEMP/templates.tpz"
+        dest="$HOME/.local/share/godot/export_templates/${VERSION}.stable"
+        mkdir -p "$dest"
+        unzip -jq "$RUNNER_TEMP/templates.tpz" templates/web_nothreads_release.zip templates/web_nothreads_debug.zip templates/version.txt -d "$dest"

@@ -50,6 +50,22 @@ func fresh(stamp:int) -> Dictionary:
 	snapshot.trees.append([0,2])
 	return snapshot
 
+# Recreate the flowerbed shard's finishing layout through the real game rules.
+# This lets the landscaping shard start independently and still check a mixed save.
+func planted_island(legacy: Dictionary, stamp: int) -> Dictionary:
+	var board := Garden.new()
+	if not board.decode(JSON.stringify(legacy)):
+		return {}
+	if not board.upgrade_pot(Vector2i(0, -2), stamp):
+		return {}
+	for placement in [
+		["grass_rose", Vector2i(0, -2)], ["path_brick", Vector2i(2, 0)],
+		["tulip", Vector2i(1, 2)], ["sunflower", Vector2i(2, 2)]
+	]:
+		if not board.buy(placement[0], placement[1], stamp):
+			return {}
+	return JSON.parse_string(board.encode())
+
 func settle_layout() -> void:
 	await process_frame
 	await process_frame
@@ -97,7 +113,13 @@ func run() -> void:
 	await settle_layout()
 	result.screens.postcard=screen(game.postcard.controls)
 	game.postcard.close()
-	result["legacy"]=fresh(game.now())
+	var stamp: int = game.now()
+	result["legacy"] = fresh(stamp)
+	result["planted"] = planted_island(result.legacy, stamp)
+	if result.planted.is_empty():
+		push_error("Could not prepare the planted island for the landscaping playtest")
+		quit(1)
+		return
 	var loaded:bool=game.garden.decode(JSON.stringify(result.legacy))
 	if not loaded:
 		push_error("Mature V2 fixture failed to migrate")
