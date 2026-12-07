@@ -34,14 +34,17 @@ const save = (prior, garden) => makeGardenCheckpoint(prior, JSON.stringify(garde
 
 test("published wallets buy, rotate, move and sell decor through the existing asset proof", () => {
   const garden = freshGarden();
-  garden.cash = 5000;
+  garden.cash = 10000;
   const original = save(null, garden);
   assert.equal(Object.hasOwn(original.wallet.stock, "decor"), false);
   let cloud = original;
   for (const [kind, price] of [
     ["bench", 600],
     ["birdbath", 1200],
-    ["lantern", 1600]
+    ["lantern", 1600],
+    ["fountain", 2000],
+    ["coffee", 1500],
+    ["lamp", 2500]
   ]) {
     garden.decor = [[1, 1, kind, 0]];
     garden.cash -= price;
@@ -236,4 +239,183 @@ test("a pine purchase after a mixed harvest replenishes one island reserve", () 
   garden.flows.idle += 17;
   const current = save(picked, garden);
   assert.equal(current.proof.reserve, 8);
+});
+
+test("gardens without bridges or lamps keep their published stock and proof", () => {
+  const garden = freshGarden();
+  garden.cash = 10000;
+  garden.ground.push([2, 0, "cottage"], [2, 1, "grass"], [3, 0, "grass"], [3, 1, "grass"]);
+  garden.pots.push([1, 1, 1000, "pansy"]);
+  garden.upgrades = [[1, 1, 2]];
+  garden.trees = [[3, 1]];
+  garden.decor = [
+    [2, 1, "bench", 1],
+    [3, 0, "lantern", 0]
+  ];
+  const opening = save(null, garden);
+  garden.time += 20;
+  garden.active_seconds += 20;
+  garden.picks.daisy += 2;
+  garden.picks.pansy += 2;
+  garden.flows.harvest += 1400;
+  garden.ground.push([4, 0, "grass"]);
+  garden.pots.push([4, 0, 1034, "sunflower"]);
+  garden.flows.buy += 4400;
+  garden.cash += 1400 - 4400;
+  const next = save(opening, garden);
+  // The v2.2 wallet stored exactly these values, so existing cloud gardens still verify.
+  assert.deepEqual(next.wallet.stock, {
+    daisy: [1, 1, 2],
+    pansy: [1, 2, 3],
+    tulip: [0, 0, 0],
+    sunflower: [1, 1, 2],
+    pines: 1,
+    land: 9,
+    paths: 1,
+    cottages: 1,
+    decor: 2200
+  });
+  assert.deepEqual(next.proof, {
+    cash: 7000,
+    spent: 4400,
+    idle: 0,
+    paid: 1400,
+    sold: 0,
+    reward: 0,
+    picks: [2, 2, 0, 0],
+    units: [1, 2, 0, 1],
+    slots: 4,
+    assets: 18000,
+    rate: 17,
+    reserve: 31,
+    claimed: false,
+    at: 1020,
+    origin: 1000,
+    started: TIMESTAMP,
+    active: 20,
+    away: 0
+  });
+});
+
+test("a bridge costs 600, spans water without counting as land and sells for half", () => {
+  const garden = freshGarden();
+  garden.cash = 5000;
+  const opening = save(null, garden);
+  garden.ground.push([2, 0, "bridge"], [3, 0, "grass"]);
+  garden.cash -= 1000;
+  garden.flows.buy += 1000;
+  const bridged = save(opening, garden);
+  assert.equal(bridged.wallet.stock.bridges, 1);
+  assert.equal(bridged.wallet.stock.land, opening.wallet.stock.land + 1);
+  assert.equal(bridged.proof.assets, opening.proof.assets + 1000);
+  const landPrice = { ...garden, cash: garden.cash + 200, flows: { ...garden.flows, buy: garden.flows.buy - 200 } };
+  assert.throws(() => save(opening, landPrice), { code: "garden/cash-mismatch" });
+  garden.ground = garden.ground.filter(tile => tile[2] !== "bridge");
+  garden.cash += 300;
+  garden.flows.sell += 300;
+  const sold = save(bridged, garden);
+  assert.equal(Object.hasOwn(sold.wallet.stock, "bridges"), false);
+  assert.equal(sold.proof.assets, opening.proof.assets + 400);
+  assert.equal(JSON.parse(readGardenCheckpoint(sold)).cash, garden.cash);
+});
+
+// Two beds of four level-one sunflowers around (3, 1) and (3, 4), with a lamp in the first.
+const lampGarden = () => {
+  const garden = freshGarden();
+  garden.cash = 10000;
+  for (const [x, z] of [
+    [3, 1],
+    [3, 4]
+  ]) {
+    garden.ground.push([x, z, "grass"]);
+    for (const [dx, dz] of [
+      [0, -1],
+      [1, 0],
+      [0, 1],
+      [-1, 0]
+    ]) {
+      garden.ground.push([x + dx, z + dz, "grass"]);
+      garden.pots.push([x + dx, z + dz, 1000, "sunflower"]);
+    }
+  }
+  garden.decor = [[3, 1, "lamp", 0]];
+  return garden;
+};
+
+// Every sunflower is picked once; the four beside a lamp pay and count one level higher.
+function harvestBeds(garden, seconds) {
+  garden.time += seconds;
+  garden.active_seconds += seconds;
+  garden.picks.sunflower += 4 * 2 + 4;
+  garden.flows.harvest += 12 * 1400;
+  garden.cash += 12 * 1400;
+}
+
+test("lit harvests need a lamp for every four pots, wherever the lamp stands", () => {
+  const garden = lampGarden();
+  const opening = save(null, garden);
+  harvestBeds(garden, 1);
+  const lit = save(opening, garden);
+  assert.equal(lit.proof.lamps, 1);
+  assert.equal(lit.delta.pay, 12 * 1400);
+  const unlit = lampGarden();
+  unlit.decor = [];
+  const unlitOpening = save(null, unlit);
+  harvestBeds(unlit, 1);
+  assert.throws(() => save(unlitOpening, unlit), { code: "garden/cash-mismatch" });
+  garden.decor = [[3, 4, "lamp", 2]];
+  harvestBeds(garden, 18);
+  const moved = save(lit, garden);
+  assert.deepEqual(JSON.parse(readGardenCheckpoint(moved)).decor, garden.decor);
+});
+
+test("a wallet saved before lamps existed records its first lamp, which lights a ripe flower at once", () => {
+  const garden = freshGarden();
+  garden.cash = 5000;
+  garden.pots = [[1, 0, 1000, "daisy"]];
+  // Lamp-free wallets keep the published proof format checked above.
+  const legacy = save(null, garden);
+  assert.equal(Object.hasOwn(legacy.proof, "lamps"), false);
+  garden.decor = [[1, 1, "lamp", 0]];
+  garden.picks.daisy += 2;
+  garden.flows.harvest += 400;
+  garden.flows.buy += 2500;
+  garden.cash += 400 - 2500;
+  const lamplit = save(legacy, garden);
+  assert.equal(lamplit.wallet.stock.lamps, 1);
+  assert.equal(lamplit.proof.lamps, 1);
+  assert.equal(lamplit.proof.assets, legacy.proof.assets + 2500);
+  assert.equal(JSON.parse(readGardenCheckpoint(lamplit)).cash, garden.cash);
+});
+
+test("applying a device layout to the cloud balance pays the full price of each added lamp", () => {
+  const garden = freshGarden();
+  garden.cash = 5000;
+  garden.trees = [[1, 1]];
+  const cloud = save(null, garden);
+  const device = { ...garden, trees: [], decor: [[1, 1, "lamp", 0]] };
+  const merged = JSON.parse(mergeWalletForLayout(cloud, JSON.stringify(device)));
+  assert.equal(merged.cash, garden.cash - 2500);
+  assert.equal(save(cloud, merged).proof.lamps, 1);
+});
+
+test("a fountain-fed pot regrowing at its family's level-5 bloom time fits the existing bloom accounting", () => {
+  // A level-4 daisy regrows in 4 s; a neighbouring fountain makes it 3 s, the fastest daisy bloom.
+  const garden = freshGarden();
+  garden.upgrades = [[1, 0, 4]];
+  garden.decor = [[1, 1, "fountain", 0]];
+  const regrow = (cloud, seconds) => {
+    garden.time += seconds;
+    garden.active_seconds += seconds;
+    garden.picks.daisy += 4;
+    garden.flows.harvest += 800;
+    garden.cash += 800;
+    return save(cloud, garden);
+  };
+  let cloud = save(null, garden);
+  for (let harvest = 0; harvest < 20; harvest++) cloud = regrow(cloud, 3);
+  assert.equal(JSON.parse(readGardenCheckpoint(cloud)).cash, garden.cash);
+  assert.throws(() => {
+    for (let harvest = 0; harvest < 10; harvest++) cloud = regrow(cloud, 2);
+  }, { code: "garden/cash-mismatch" });
 });

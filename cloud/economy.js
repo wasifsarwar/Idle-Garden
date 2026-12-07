@@ -8,8 +8,12 @@ const FLOWERS = {
 };
 const SPECIES = Object.keys(FLOWERS);
 const FLOW = ["harvest", "idle", "buy", "upgrade", "sell", "reward"];
-const DECOR_PRICE = new Map([["bench", 600], ["birdbath", 1200], ["lantern", 1600]]);
-const MAX_FLOWER_UNITS = 13 * 13 * 5;
+const DECOR_PRICE = new Map([
+  ["bench", 600], ["birdbath", 1200], ["lantern", 1600], ["fountain", 2000], ["coffee", 1500], ["lamp", 2500]
+]);
+const LAMP_PRICE = DECOR_PRICE.get("lamp");
+const MAX_TILES = 13 * 13;
+const MAX_FLOWER_UNITS = MAX_TILES * 5;
 const MAX_IDLE_RATE = MAX_FLOWER_UNITS * 8;
 const MAX_MONEY = 9_000_000_000_000;
 export const GUEST_OPENING_LIMIT = 10_000;
@@ -46,17 +50,25 @@ function layout(garden) {
   stock.land = garden.ground.length;
   stock.paths = 0;
   stock.cottages = 0;
+  let bridges = 0;
   for (const tile of garden.ground) {
     if (tile[2] === "path") stock.paths++;
     if (tile[2] === "cottage") stock.cottages++;
+    if (tile[2] === "bridge") bridges++;
   }
 
-  // Omit the field for an unfurnished garden so previously verified wallets compare identically.
+  // Omit fields a garden doesn't use so previously verified wallets compare identically.
+  // A bridge spans water, so it isn't land.
+  if (bridges) {
+    stock.land -= bridges;
+    stock.bridges = bridges;
+  }
   if (garden.decor?.length) {
     stock.decor = 0;
     for (const [, , kind] of garden.decor) {
       if (!DECOR_PRICE.has(kind)) throw accountingError("Unknown garden furnishing.");
       stock.decor += DECOR_PRICE.get(kind);
+      if (kind === "lamp") stock.lamps = (stock.lamps || 0) + 1;
     }
   }
   return stock;
@@ -64,7 +76,12 @@ function layout(garden) {
 
 function assetValue(stock) {
   const flowers = SPECIES.reduce((value, family) => value + stock[family][2] * FLOWERS[family].price / 2, 0);
-  return 400 * stock.land + 200 * stock.paths + 1800 * stock.pines + 3600 * stock.cottages + (stock.decor || 0) + flowers;
+  return 400 * stock.land + 200 * stock.paths + 600 * (stock.bridges || 0) + 1800 * stock.pines +
+    3600 * stock.cottages + (stock.decor || 0) + flowers;
+}
+
+function pots(stock) {
+  return SPECIES.reduce((total, family) => total + stock[family][0], 0);
 }
 
 function units(stock) {
@@ -75,8 +92,22 @@ function rate(stock) {
   return stock.pines * 2 + SPECIES.reduce((total, family) => total + stock[family][1] * FLOWERS[family].idleRate, 0);
 }
 
+// A lamp lights the pots on its four neighbouring tiles, and a lit harvest yields one more
+// weighted pick in the same bloom time. Lamps move freely, so only their count is verified.
+function lit(potCount, lamps) {
+  return Math.min(potCount, 4 * lamps);
+}
+
+// The bloom seconds that every ripe flower can deliver at once. A lit pot adds at most a
+// sunflower's 14 seconds.
 function burst(stock) {
-  return SPECIES.reduce((total, family) => total + stock[family][1] * FLOWERS[family].fastestBloom, 0);
+  const ripe = SPECIES.reduce((total, family) => total + stock[family][1] * FLOWERS[family].fastestBloom, 0);
+  return ripe + 14 * lit(pots(stock), stock.lamps || 0);
+}
+
+function familyBurst(stock, family) {
+  const [potCount, levels] = stock[family];
+  return (levels + lit(potCount, stock.lamps || 0)) * FLOWERS[family].fastestBloom;
 }
 
 function net(flow) {
@@ -129,7 +160,8 @@ function certificate(wallet) {
     cash: wallet.cash, spent: flow.buy + flow.upgrade, idle: flow.idle, paid: flow.harvest,
     sold: flow.sell, reward: flow.reward, picks: SPECIES.map(family => wallet.picks[family]),
     units, slots: units.reduce((sum, count) => sum + count, 0),
-    assets: assetValue(stock), rate: rate(stock), reserve: wallet.reserve, claimed: wallet.claimed,
+    assets: assetValue(stock), rate: rate(stock), ...(stock.lamps && {lamps: stock.lamps}),
+    reserve: wallet.reserve, claimed: wallet.claimed,
     at: wallet.at, origin: wallet.origin, started: wallet.started, active: wallet.active, away: wallet.away
   };
 }
@@ -169,7 +201,7 @@ export function readGardenCheckpoint(record) {
 
 function opening(garden, stamp) {
   const stock = layout(garden);
-  const credit = Object.fromEntries(SPECIES.map(family => [family, stock[family][1] * FLOWERS[family].fastestBloom]));
+  const credit = Object.fromEntries(SPECIES.map(family => [family, familyBurst(stock, family)]));
   return {
     cash: garden.cash, stock, flow: tally(garden.flows, FLOW), picks: tally(garden.picks, SPECIES), credit,
     reserve: burst(stock), at: garden.time, origin: garden.time, started: stamp,
@@ -177,32 +209,42 @@ function opening(garden, stamp) {
   };
 }
 
-// A checkpoint may include buying, harvesting and selling the same pot. Spending bounds
-// the capacity we could have used between the two saved layouts.
+// A checkpoint may include buying, harvesting and selling the same pot or lamp. Spending
+// bounds the capacity we could have used between the two saved layouts, including the
+// pots that lamps bought since the last save could light.
 function harvestAllowance(previous, stock, flow, picks, elapsed, spent) {
   const credit = {};
   const upgrades = flow.upgrade - previous.flow.upgrade;
+  const savedLamps = previous.stock.lamps || 0;
+  const addedLamps = Math.floor(spent / LAMP_PRICE);
   let bloomSecondsUsed = 0;
   let payout = 0;
 
   for (const family of SPECIES) {
     const {price, fastestBloom, payout: pricePerPick} = FLOWERS[family];
     const picksSinceSave = picks[family] - previous.picks[family];
+    const knownPots = Math.max(previous.stock[family][0], stock[family][0]);
     const knownLevels = Math.max(previous.stock[family][1], stock[family][1]);
     const peakLevels = Math.min(MAX_FLOWER_UNITS, knownLevels + Math.floor(spent / (price / 2)));
+    const peakLit = lit(Math.min(MAX_TILES, knownPots + Math.floor(spent / price)), savedLamps + addedLamps);
     const addedLevels = Math.floor(upgrades / (price / 2));
     const upgradeCredit = Math.min(4 * previous.credit[family], addedLevels * fastestBloom);
+    // A new lamp beside ripe flowers adds one pick to each of up to four pending harvests.
+    const lampCredit = Math.min(previous.credit[family], 4 * addedLamps * fastestBloom);
     const timeUsed = picksSinceSave * fastestBloom;
-    const remaining = previous.credit[family] + upgradeCredit + elapsed * peakLevels - timeUsed;
+    const remaining = previous.credit[family] + upgradeCredit + lampCredit + elapsed * (peakLevels + peakLit) - timeUsed;
     if (remaining < 0) throw accountingError("The harvest exceeds available bloom time.");
 
-    credit[family] = Math.min(remaining, stock[family][1] * fastestBloom);
+    credit[family] = Math.min(remaining, familyBurst(stock, family));
     bloomSecondsUsed += timeUsed;
     payout += picksSinceSave * pricePerPick;
   }
 
-  // The shared reserve prevents claiming the same temporary capacity for every family.
-  const peakUnits = Math.min(MAX_FLOWER_UNITS, Math.max(units(previous.stock), units(stock)) + Math.floor(spent / 400));
+  // The shared reserve prevents claiming the same temporary capacity for every family. Each
+  // 400 cents spent between the saves adds at most one level or one lit pot to the island.
+  const knownUnits = Math.max(units(previous.stock), units(stock));
+  const knownLit = lit(Math.max(pots(previous.stock), pots(stock)), savedLamps);
+  const peakUnits = Math.min(MAX_FLOWER_UNITS, knownUnits + knownLit + Math.floor(spent / 400));
   const addedReserve = Math.min(4 * previous.reserve, Math.floor(spent / 20));
   const available = previous.reserve + addedReserve + elapsed * peakUnits - bloomSecondsUsed;
   if (available < 0) throw accountingError("The harvest exceeds the island’s production time.");
@@ -288,7 +330,8 @@ export function mergeWalletForLayout(record, deviceRaw) {
   const localStock = layout(local);
   const cloudStock = layout(cloud);
   const extraAssets = Math.max(0, assetValue(localStock) - assetValue(cloudStock),
-    400 * (units(localStock) - units(cloudStock)), 100 * (rate(localStock) - rate(cloudStock)));
+    400 * (units(localStock) - units(cloudStock)), 100 * (rate(localStock) - rate(cloudStock)),
+    LAMP_PRICE * ((localStock.lamps || 0) - (cloudStock.lamps || 0)));
   if (extraAssets > cloud.cash) {
     throw accountingError("This layout costs more than the cloud balance can cover. Open the cloud garden to continue.");
   }
