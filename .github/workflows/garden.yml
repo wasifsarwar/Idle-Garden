@@ -2,6 +2,8 @@ name: Sprout Idle Garden · Build and publish
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,7 +19,7 @@ env:
   BASELINE_GAME: 6fad962aca9e60131714471106b7241d0fbce8fd9fbec64629971f7dcc8335b5
   BASELINE_SITE: 048fcef3d1f20826e748fa36f89fab9852ebbf732220bd951b8944892833217c
 
-# Every push runs the full suite. Only publishing is serialized; see the publish job.
+# Every push to main and every pull request runs the full suite. Only publishing is serialized; see the publish job.
 jobs:
   build:
     name: Build Pages artifact
@@ -215,9 +217,29 @@ jobs:
           path: profile/profile-${{ matrix.suite }}.json
           if-no-files-found: error
 
+  # The main branch ruleset requires this single check. A skipped check would count as passing,
+  # so it always runs and fails unless every suite succeeded.
+  gate:
+    name: Release gate
+    if: always()
+    needs: [build, native, emulator, wallet, garden, accounts, profile]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require every suite to succeed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          unfinished=$(jq -r 'to_entries | map(select(.value.result != "success") | "\(.key) (\(.value.result))") | join(", ")' <<< "$NEEDS")
+          if [[ -n "$unfinished" ]]; then
+            echo "::error::Did not succeed: $unfinished"
+            exit 1
+          fi
+
   publish:
+    if: github.event_name != 'pull_request'
     timeout-minutes: 20
-    needs: [build, native, garden, accounts, profile, wallet]
+    needs: gate
     runs-on: ubuntu-latest
     # Queue publishes instead of cancelling them, so an in-flight deploy always completes.
     concurrency:
