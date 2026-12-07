@@ -4,22 +4,27 @@
 
 Sprout Idle Garden is a single-player isometric garden built with Godot. Pick a ripe daisy, move its pot beside a sidewalk, and claim the first $10 reward. Your gardener walks along the sidewalks to the closest reachable bloom. Tap to harvest one flower or swipe to collect several.
 
-## New in v2.2
+## New in v3
 
-- Open **Flowers → Seed packets** for California poppies at level 4, lavender at level 6, and bluebells at level 7. Each packet shows its bloom time and payout.
-- Open **Ground → Grass colors** and try a streak of honey, lagoon, or russet across the island. Drag to preview the tiles and total cost, then release to paint. The same brush works on paving.
-- In **Buildings → Decor**, preview a cedar bench, a songbird bath, or an amber lantern. After placing one, tap to turn it, move it, or sell it.
-- Three butterflies visit gardens that suit them. For a first sighting, move the starter daisy next to a sidewalk. Open the field guide from **Help** or the level button for hints.
-- Choose **Edit → Postcard** to frame the island. Pan and zoom, pick a border, and save a 4:3 PNG. On a phone, you can also press and hold the finished picture to save it.
+- At garden level 3, open **Ground → Bridge** and tap water beside the island to lay a wooden bridge for $6 a tile. Like Land, Bridge stays selected until you tap **Done**.
+- Gardeners walk across bridges and harvest flowers beside them. A pot beside a bridge connected to your house also qualifies for the first $10 reward.
+- Bridges hold nothing, so keep pots, decor, paint and paving on land. Buy **Land** beside a bridge to start a new islet across the water. Selling a bridge refunds $3 and returns the water.
+- Open **Buildings → Decor** for three working decorations. Each acts on its four neighboring tiles, and two of the same kind don't stack on one flower. The cedar bench, songbird bath and amber lantern stay decorative.
+  - **Tiered fountain** ($20): neighboring flowers regrow one second faster, but never faster than a fully upgraded flower.
+  - **Coffee cart** ($15): a gardener who stops beside it walks faster for 30 seconds.
+  - **Garden lamp** ($25): neighboring flowers bloom larger and pay one level more per harvest.
+- **Buildings → Pine** now shows that each pine adds $0.02/sec of idle income.
+- Existing gardens open unchanged. In a signed-in garden, the cloud wallet also verifies bridges, the new decorations and lamp-lit harvests.
 
 ## Redecorating your island
 
-- Open **Ground → Land**, then tap adjoining water tiles. Land stays selected until you tap **Done** or pick another tool. Expand in any direction within a 13×13 island.
-- Long-press a pot and drag it to another grass tile. Dropping it somewhere invalid puts it back. You can also use **Edit → Move**. Houses and pines can move, too.
+- Open **Ground → Land**, then tap water beside the island or a bridge. Land stays selected until you tap **Done** or pick another tool. Expand in any direction within a 13×13 island. From garden level 3, **Ground → Bridge** crosses water the same way.
+- Long-press a pot and drag it to another grass tile. Dropping it somewhere invalid puts it back. You can also use **Edit → Move**. Houses, pines and decorations can move, too.
 - Open **Ground** for grass colors and paving finishes. Tap a tile to paint it, or drag to preview several tiles and release to buy the finishes. Painting under a pot preserves its upgrades and bloom time.
-- Use **Flowers** to plant a new species. Tap a growing flower to inspect its timer, income, payout and upgrade. Harvesting earns garden XP. Tulips unlock at level 3 and sunflowers at level 5.
-- Look in **Buildings** for another cottage after buying your first pine. Each cottage has its own gardener. Lay sidewalks separately and connect beds you want the gardener to reach.
-- **Edit** contains gardener appearance, pronouns and removal. Check the refund before selling or discarding an item. **Help** contains the short controls guide.
+- Use **Flowers** to plant a new species. Tap a growing flower to inspect its timer, income, payout and upgrade. Harvesting earns garden XP. Tulips unlock at level 3 and sunflowers at level 5. **Flowers → Seed packets** adds California poppies at level 4, lavender at level 6 and bluebells at level 7.
+- Look in **Buildings** for another cottage after buying your first pine. Each cottage has its own gardener, who walks only the sidewalks and bridges connected to it. Connect the beds you want each gardener to reach.
+- Tap a placed decoration to turn, move or sell it. Set a fountain or lamp beside flowers and a coffee cart beside your gardener's route.
+- **Edit** contains gardener appearance, pronouns and removal. Check the refund before selling or discarding an item. **Edit → Postcard** frames the island and saves a 4:3 PNG. **Help** contains the short controls guide and the butterfly field guide.
 
 ## Accounts and saving
 
@@ -33,15 +38,16 @@ V2.1 preserves the opening balance already held in an existing cloud garden. Whe
 
 | If you’re changing… | Start here |
 | --- | --- |
-| Flowers, building prices or progression | `game/scripts/garden.gd` |
+| Flowers, building prices, progression, bridges, fountains or lamps | `game/scripts/garden.gd` |
 | Save versions and loading older gardens | `game/scripts/garden_save.gd` |
 | Touch controls and island interactions | `game/scripts/island.gd` |
-| Gardener routing and automatic harvests | `game/scripts/gardeners.gd` |
+| Gardener routing, coffee cart speed-ups and automatic harvests | `game/scripts/gardeners.gd` |
 | Menus, tool choices and prices | `game/scripts/hud.gd` and `garden_catalog.gd` |
-| Island artwork and models | `game/scripts/models.gd` assembles island objects. `mesh_parts.gd` builds their geometry and `flower_heads.gd` defines the seven blossoms. |
+| Island artwork and models | `game/scripts/models.gd` assembles island objects, including bridges, and `mesh_parts.gd` builds their geometry. `furnishings.gd` models the decorations and describes their effects. `flower_heads.gd` defines the seven blossoms. |
 | Sign-in and save conflicts | `cloud/accounts.js` connects the dialog to Godot. `account-providers.js` handles sign-in, `garden-sync.js` handles conflicts and retries, and `garden-records.js` writes Firestore transactions. |
-| Wallet validation | `cloud/economy.js` calculates checkpoints. `cloud/firestore.rules` checks them on the server. |
+| Wallet validation | `cloud/economy.js` calculates checkpoints, including bridges, decorations and lamp-lit harvests. `cloud/firestore.rules` checks them on the server. |
 | Web builds and startup | `tools/prepare_web.py` prepares Pages exports, `runtime-loader.js` streams and caches the engine, and `standalone.py` builds the offline edition. |
+| Native tests | `tools/check-game.py` runs every `game/tests/test_*.gd` suite in its own temporary garden, so a new suite needs no registration. For example, `test_bridges.gd` covers bridge placement, routing, refunds and saves. |
 | Browser playtests | `tools/browser-test.cjs` and `accounts-test.cjs` exercise the exported game using the shared `browser-harness.cjs`. |
 
 Open `game/project.godot` in Godot 4.7.2, or run these commands from the repository root with its web templates installed.
