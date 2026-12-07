@@ -12,7 +12,7 @@ runs:
   steps:
     - name: Cache the editor
       id: editor
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: ~/.cache/sprout-godot/${{ inputs.version }}/godot
         key: godot-editor-linux-x64-${{ inputs.version }}-v1
@@ -36,7 +36,7 @@ runs:
     - name: Cache the web templates
       id: templates
       if: inputs.web == 'true'
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: ~/.local/share/godot/export_templates/${{ inputs.version }}.stable
         key: godot-web-templates-${{ inputs.version }}-nothreads-v1

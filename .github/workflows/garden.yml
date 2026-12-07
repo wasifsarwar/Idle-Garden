@@ -16,10 +16,8 @@ env:
   FIRESTORE_CACHE_KEY: linux-firebase-tools-14.22.0-firestore-1.19.8
   BASELINE_GAME: 6fad962aca9e60131714471106b7241d0fbce8fd9fbec64629971f7dcc8335b5
   BASELINE_SITE: 048fcef3d1f20826e748fa36f89fab9852ebbf732220bd951b8944892833217c
-concurrency:
-  group: garden-pages
-  cancel-in-progress: true
 
+# Every push runs the full suite. Only publishing is serialized; see the publish job.
 jobs:
   build:
     name: Build Pages artifact
@@ -52,7 +50,7 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/garden-build" --no-audit --no-fund "firebase@$FIREBASE_VERSION" esbuild@0.25.12
           NODE_PATH="$RUNNER_TEMP/garden-build/node_modules" node tools/build-accounts.cjs web
       - name: Cache the reference profiling board
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/baseline-board/baseline.json
           key: garden-profile-board-${{ env.BASELINE_GAME }}-${{ env.GODOT_VERSION }}-${{ hashFiles('tools/profile-layout.gd', 'tools/ci/prepare-profile.sh') }}
@@ -61,12 +59,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash tools/ci/prepare-profile.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: mobile-fixtures
           path: profile
           if-no-files-found: error
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: web
 
@@ -91,7 +89,7 @@ jobs:
     steps:
       - name: Restore the pinned emulator
         id: jars
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/firebase/emulators
           key: ${{ env.FIRESTORE_CACHE_KEY }}
@@ -110,18 +108,18 @@ jobs:
       - id: cloud_suites
         run: node --test cloud/*.test.mjs
       - &java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
       - &firestore
         name: Restore Firestore emulator
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ~/.cache/firebase/emulators
           key: ${{ env.FIRESTORE_CACHE_KEY }}
       - name: Cache Firebase npm downloads
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with: &firebase_packages
           path: ~/.cache/sprout-qa-npm
           key: firebase-qa-npm-${{ runner.os }}-${{ env.FIREBASE_VERSION }}-${{ env.FIREBASE_TOOLS_VERSION }}
@@ -144,12 +142,12 @@ jobs:
     steps:
       - *source
       - &fixtures
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: mobile-fixtures
           path: profile
       - &export
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: github-pages
           path: artifact
@@ -175,7 +173,7 @@ jobs:
       - *java
       - *firestore
       - name: Reuse Firebase npm downloads when available
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with: *firebase_packages
       - name: Exercise account saves in an isolated emulator
         id: play_accounts
@@ -201,7 +199,7 @@ jobs:
       - *export
       - name: Cache WebKit for the pinned Playwright version
         if: matrix.suite == 'webkit'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/Library/Caches/ms-playwright
           key: webkit-${{ matrix.os }}-${{ runner.arch }}-${{ env.PLAYWRIGHT_VERSION }}
@@ -211,7 +209,7 @@ jobs:
           SUITE: ${{ matrix.suite }}
           GH_TOKEN: ${{ github.token }}
         run: bash tools/ci/profile.sh "$SUITE"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: mobile-timings-${{ matrix.suite }}
           path: profile/profile-${{ matrix.suite }}.json
@@ -221,15 +219,32 @@ jobs:
     timeout-minutes: 20
     needs: [build, native, garden, accounts, profile, wallet]
     runs-on: ubuntu-latest
+    # Queue publishes instead of cancelling them, so an in-flight deploy always completes.
+    concurrency:
+      group: garden-pages
+      cancel-in-progress: false
     permissions:
       contents: write
       pages: write
     steps:
-      - uses: actions/download-artifact@v4
+      - name: Publish only the newest commit on main
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [[ "$head" == "$GITHUB_SHA" ]]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Tested $GITHUB_SHA; leaving Pages to the run for $head."
+          fi
+      - if: steps.latest.outputs.current == 'true'
+        uses: actions/download-artifact@v8
         with:
           name: github-pages
           path: artifact
       - name: Publish the tested export on GitHub Pages
+        if: steps.latest.outputs.current == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -255,7 +270,9 @@ jobs:
           fi
           gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds" --silent
       - name: Verify cloud saves on the published game
-        if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[verify-cloud]')
+        if: >-
+          steps.latest.outputs.current == 'true' &&
+          (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[verify-cloud]'))
         run: |
           set -euo pipefail
           tar -xf artifact/artifact.tar ./index.html 2>/dev/null || tar -xf artifact/artifact.tar index.html
