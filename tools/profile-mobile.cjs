@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const {chromium,webkit} = require("playwright");
 const [engine, directory, baseUrl] = process.argv.slice(2);
 const {setTimeout: pause} = require("node:timers/promises");
-const {phone, openGame, installGuestGarden, waitForGarden} = require("./browser-harness.cjs");
+const {phone, openGame, installGuestGarden, waitForGarden, tapAndRender} = require("./browser-harness.cjs");
 
 // Keep storage checks outside the frame timing samples.
 function checkSave(page, accepts, label) {
@@ -39,7 +39,7 @@ async function measure(browser,version,size,fixture) {
       },{capture:true});
     });
     const result={engine,version,size};
-    const tap=async point=>{await page.touchscreen.tap(...point);await pause(110);};
+    const tap=point=>tapAndRender(page,point);
     const sample=async(key,action)=>{
       await page.evaluate(()=>{window.gardenPerf.frames=[];window.gardenPerf.input=[];});
       await action();
