@@ -125,8 +125,9 @@ func _ready() -> void:
 	var bar:=HBoxContainer.new()
 	bar.add_theme_constant_override("separation",5)
 	footer.add_child(bar)
-	for spec in [["move","Move"],["land","Land $4"],["path","Path $2"],["pot","Pot $8"]]:
+	for spec in [["move","Move"],["land","Land\n$4"],["path","Path\n$2"],["pot","Daisy\n$8"],["pansy","Pansy\n$12"]]:
 		var b:=button(spec[1],tool_selected.emit.bind(spec[0]))
+		b.custom_minimum_size=Vector2(0,45)
 		b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		b.add_theme_font_size_override("font_size",14)
 		tools[spec[0]]=b

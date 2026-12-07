@@ -25,6 +25,8 @@ var down_cell := MISSING
 var down_ms := 0
 var pressed := false
 var dragging := false
+var sweeping := false
+var last_pointer_pos := Vector2.ZERO
 var pointer := -2
 var toast := ""
 var toast_until := 0
@@ -166,7 +168,7 @@ func rebuild() -> void:
 		art.tile(board,cell,garden.ground[cell])
 	art.cottage(board)
 	for cell:Vector2i in garden.pots:
-		plants[cell]=art.planter(board,cell)
+		plants[cell]=art.planter(board,cell,garden.pansies.has(cell))
 	var previous:=walker.position
 	route=garden.walk_route()
 	leg=0
@@ -201,12 +203,12 @@ func _process(delta:float) -> void:
 	var stamp:=now()
 	var earned:=garden.settle(stamp)
 	if earned>0 and stamp-last_write>=10: save()
-	if pressed and not dragging and mode=="" and garden.pots.has(down_cell) and Time.get_ticks_msec()-down_ms>400:
+	if pressed and not dragging and not sweeping and mode=="" and garden.pots.has(down_cell) and Time.get_ticks_msec()-down_ms>400:
 		begin_move(down_cell)
 		dragging=true
 	for cell:Vector2i in plants:
 		var plant:Node3D=plants[cell]
-		var progress:=1.0-clampf((float(garden.pots[cell])-stamp)/Garden.BLOOM_SECONDS,0,1)
+		var progress:=1.0-clampf((float(garden.pots[cell])-stamp)/garden.bloom_time(cell),0,1)
 		plant.scale=Vector3.ONE*(.19+.81*progress)
 		plant.rotation.z=.034*sin(elapsed*1.6+cell.x)
 	if route.size()>0:
@@ -218,7 +220,7 @@ func _process(delta:float) -> void:
 			for d:Vector2i in Garden.STEPS:
 				if garden.harvest(here+d,stamp):
 					save()
-					say("Gardener picked a daisy  ·  +$2")
+					say("Gardener picked a %s  ·  +$%d" % [garden.species_name(here+d).to_lower(),garden.flower_value(here+d)/100])
 					break
 		var a:=route[leg]
 		var b:=route[(leg+1)%route.size()]
@@ -251,6 +253,9 @@ func update_hud() -> void:
 			"path":
 				title="Lay a path"
 				sub="Tap an empty grass tile to lay paving for $2."
+			"pansy":
+				title="Plant a pansy"
+				sub="Choose open grass. A purple pansy sells for $5."
 			"pot":
 				title="Plant a daisy"
 				sub="Tap an empty grass tile to place a pot for $8."
@@ -266,7 +271,11 @@ func update_hud() -> void:
 	elif garden.pots.size()==1:
 		title="A second flower bed"
 		sub="Add a land tile, then choose Pot to plant another daisy."
+	elif garden.pansy_unlocked() and garden.pansies.is_empty():
+		title="Your first pansy"
+		sub="Save $12 to plant a pansy. Swipe across open blooms to harvest a row."
 	var message:=toast if Time.get_ticks_msec()<toast_until else storage_error
+	hud.tools.pansy.visible=garden.pansy_unlocked()
 	hud.display(mode,garden.cents,garden.income_rate(),title,sub,garden.goal_ready and not garden.goal_claimed and mode=="",message)
 
 func reset_tool() -> void:
@@ -330,11 +339,26 @@ func interact(cell:Vector2i) -> void:
 		elif garden.cents<int(Garden.PRICES[mode]): say("Harvest more daisies to afford this")
 		else: say("Choose a marked tile")
 	elif garden.harvest(cell,now()):
-		say("+$2  ·  Daisy picked")
+		say("+$%d  ·  %s picked" % [garden.flower_value(cell)/100,garden.species_name(cell)])
 		save()
 	elif garden.pots.has(cell):
-		say("Daisy growing  ·  %ds" % maxi(0,int(garden.pots[cell])-now()))
+		say("%s growing  ·  %ds" % [garden.species_name(cell), maxi(0,int(garden.pots[cell])-now())])
 	update_hud()
+
+func sweep(from: Vector2, to: Vector2) -> void:
+	var amount:=0
+	var count:=0
+	var stamp:=now()
+	var samples:=maxi(1,ceili(from.distance_to(to)/9.0))
+	for i in range(samples+1):
+		var cell:=pick_cell(from.lerp(to,float(i)/samples),true)
+		if garden.harvest(cell,stamp):
+			count+=1
+			amount+=garden.flower_value(cell)
+	if count>0:
+		save()
+		say("+$%d  ·  %d picked" % [amount/100,count])
+		update_hud()
 
 func _unhandled_input(event:InputEvent) -> void:
 	if hud.modal.visible: return
@@ -353,15 +377,14 @@ func _unhandled_input(event:InputEvent) -> void:
 	elif event is InputEventScreenDrag or event is InputEventMouseMotion:
 		if not pressed or dragging or mode!="": return
 		if event is InputEventScreenDrag and event.index!=pointer: return
-		if event.position.distance_to(down_at)>9:
-			if garden.pots.has(down_cell) and Time.get_ticks_msec()-down_ms>=300:
+		if sweeping or event.position.distance_to(down_at)>9:
+			if not sweeping and garden.pots.has(down_cell) and Time.get_ticks_msec()-down_ms>=300:
 				begin_move(down_cell)
 				dragging=true
 			else:
-				for cell in [down_cell,pick_cell(event.position,true)]:
-					if garden.harvest(cell,now()):
-						save()
-						say("+$2  ·  Daisy picked")
+				sweeping=true
+				sweep(last_pointer_pos,event.position)
+				last_pointer_pos=event.position
 		return
 	else: return
 	if is_down:
@@ -369,6 +392,8 @@ func _unhandled_input(event:InputEvent) -> void:
 		pointer=id
 		pressed=true
 		dragging=false
+		sweeping=false
+		last_pointer_pos=location
 		down_at=location
 		down_ms=Time.get_ticks_msec()
 		down_cell=pick_cell(location,mode in ["","move"])
@@ -376,6 +401,8 @@ func _unhandled_input(event:InputEvent) -> void:
 		pressed=false
 		pointer=-2
 		var cell:=pick_cell(location,mode in ["","move"])
-		if not (dragging and cell==picked):
+		if sweeping:
+			sweep(last_pointer_pos,location)
+		elif not (dragging and cell==picked):
 			interact(cell)
 		dragging=false

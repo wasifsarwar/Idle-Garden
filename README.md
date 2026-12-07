@@ -6,7 +6,7 @@ Sprout Idle Garden is a single-player isometric flower garden built in Godot 4.7
 
 [Open Sprout Idle Garden on GitHub Pages](https://wasifsarwar.github.io/Idle-Garden/)
 
-Tap a ripe flower to collect $2. Long-press a pot to move it, or choose **Move**, tap the pot, then tap a marked grass tile. The gardener follows paving connected to the cottage and harvests neighboring blooms. **Land**, **Path**, and **Pot** show legal placements and prices. After the first harvest, each pot also earns one cent per second. These timings and prices are prototype settings.
+Tap a ripe flower to collect $2. Long-press a pot to move it, or choose **Move**, tap the pot, then tap a marked grass tile. The gardener follows paving connected to the cottage and harvests neighboring blooms. **Land**, **Path**, and **Daisy** show legal placements and prices. Once you claim the path reward and own two pots, a $12 pansy unlocks. Daisies bloom every seven seconds, pay $2 per harvest and earn one cent per second. Pansies bloom every eleven seconds, pay $5 and earn three cents per second. Passive income begins after your first harvest. Swipe across multiple ripe pots or tap an individual flower. These timings and prices are prototype settings.
 
 The game autosaves locally. Open **Save** to copy your garden or paste and restore a backup. Away earnings accrue for up to eight hours per absence. A second tab waits while the first garden is open in browsers that support Web Locks.
 

@@ -78,7 +78,22 @@ async function main() {
     const after = await waitForSave(s=>s.pots.length===2,"reopened island");
     assert.deepEqual(after.ground,before.ground);
     assert.ok(after.goal_claimed && after.cash>=before.cash);
-    console.log("Phone-layout browser playtest passed, including closing and reopening the tab.");
+    // Earn the new seed price using the public touch controls.
+    for (let attempt = 0; attempt < 36; attempt++) {
+      if ((await snapshot()).cash >= 1200) break;
+      await page.touchscreen.tap(220,390);
+      await page.touchscreen.tap(276,420);
+      await page.waitForTimeout(1000);
+    }
+    await waitForSave(s=>s.cash>=1200,"enough earnings for a pansy");
+    await page.touchscreen.tap(368,716);
+    await page.touchscreen.tap(165,389);
+    await waitForSave(s=>s.pots.some(p=>p[3]==="pansy"),"plant first pansy");
+    await page.close();
+    page = await context.newPage();
+    await open();
+    await waitForSave(s=>s.pots.length===3 && s.pots.some(p=>p[3]==="pansy"),"saved pansy garden");
+    console.log("Phone playtest passed: daisy, move, reward, land, second bed, pansy unlock and saved flowers.");
   } finally { await browser.close(); }
 }
 main().catch(err=>{console.error(err);process.exitCode=1;});

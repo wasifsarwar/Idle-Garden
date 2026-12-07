@@ -79,7 +79,10 @@ func run() -> void:
 	var legacy_dir:String=args[0].path_join("legacy")
 	DirAccess.make_dir_recursive_absolute(legacy_dir)
 	var legacy:=FileAccess.open(legacy_dir.path_join(Island.V1_SAVE_NAME % 1),FileAccess.WRITE)
-	legacy.store_string(JSON.stringify({"revision":9,"garden":game.garden.encode()}))
+	var v1:Dictionary=JSON.parse_string(game.garden.encode())
+	v1.version=1
+	for flower:Array in v1.pots: flower.resize(3)
+	legacy.store_string(JSON.stringify({"revision":9,"garden":JSON.stringify(v1)}))
 	legacy.close()
 	var upgraded:=Island.new()
 	upgraded.save_directory=legacy_dir
@@ -88,6 +91,28 @@ func run() -> void:
 	check(FileAccess.file_exists(legacy_dir.path_join(Island.SAVE_NAME % 0)),"upgraded slot uses current name")
 	root.remove_child(upgraded)
 	upgraded.free()
+	var empty:=Vector2i(0,1)
+	var rules:=Garden.new()
+	rules.start(100)
+	rules.cents=1400
+	check(not rules.buy("pansy",empty,100),"pansy locked on the starter island")
+	game.garden.cents=1200
+	var stamp:=game.now()
+	check(game.garden.buy("pansy",empty,stamp),"unlock and buy the first pansy")
+	check(game.garden.income_rate()==5 and not game.garden.harvest(empty,stamp+10),"pansy rate and growth")
+	check(game.garden.harvest(empty,stamp+11) and game.garden.cents==555,"pansy pays five dollars plus idle earnings")
+	var mixed:=Garden.new()
+	check(mixed.decode(game.garden.encode()) and mixed.pansies.has(empty),"mixed garden round trip")
+	check(mixed.move_pot(empty,Vector2i(0,-1)) and mixed.pansies.has(Vector2i(0,-1)) and not mixed.pansies.has(empty),"moved pansy keeps species")
+	game.rebuild()
+	for c:Vector2i in game.garden.pots: game.garden.pots[c]=stamp
+	var n:=game.garden.harvested
+	var start:=game.camera.unproject_position(Vector3(empty.x,.50,empty.y))
+	var end:=game.camera.unproject_position(Vector3(2,.50,1))
+	game.sweep(start,end)
+	check(game.garden.harvested==n+3,"one swipe collects all three flowers between the endpoints")
+	game.sweep(end,start)
+	check(game.garden.harvested==n+3,"return swipe does not pay twice")
 	print("Garden checks: ",failures," failures")
 	root.remove_child(game)
 	game.free()

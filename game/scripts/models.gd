@@ -119,7 +119,7 @@ func window(g:Node3D,at:Vector3) -> void:
 	box(g,at+Vector3(0,0,.033),Vector3(.138,.016,.012),"f9e4bd")
 	box(g,at+Vector3(0,-.118,.02),Vector3(.20,.034,.08),"9c7857")
 
-func planter(p:Node3D,cell:Vector2i) -> Node3D:
+func planter(p:Node3D,cell:Vector2i, purple:bool) -> Node3D:
 	var g:=group(p,Vector3(cell.x,0,cell.y))
 	round_shape(g,Vector3(0,.155,0),Vector3(.35,.29,.35),"be795c",1.34,12)
 	round_shape(g,Vector3(0,.296,0),Vector3(.49,.095,.49),"dd9a72",1.02,12)
@@ -131,11 +131,19 @@ func planter(p:Node3D,cell:Vector2i) -> Node3D:
 		leaf.rotation.z=i*.44
 	var blossom:=group(plant,Vector3(0,.34,0))
 	blossom.rotation.x=.42
-	for i in 11:
-		var angle:=i*TAU/11
-		var petal:=pebble(blossom,Vector3(sin(angle)*.107,.014,cos(angle)*.107),Vector3(.095,.055,.163),"fff4d9")
-		petal.rotation.y=angle
-	round_shape(blossom,Vector3(0,.041,0),Vector3(.143,.062,.143),"efb746",1,12)
+	if purple:
+		for i in 5:
+			var angle:=i*TAU/5
+			var petal:=pebble(blossom,Vector3(sin(angle)*.099,.018,cos(angle)*.099),Vector3(.18,.064,.18),["75559d","a080cb","c09fdf","c09fdf","a080cb"][i])
+			petal.rotation.y=angle
+			pebble(blossom,Vector3(sin(angle)*.06,.054,cos(angle)*.06),Vector3(.07,.015,.07),"634989")
+		round_shape(blossom,Vector3(0,.061,0),Vector3(.064,.028,.064),"f5c866",1,10)
+	else:
+		for i in 11:
+			var angle:=i*TAU/11
+			var petal:=pebble(blossom,Vector3(sin(angle)*.107,.014,cos(angle)*.107),Vector3(.095,.055,.163),"fff4d9")
+			petal.rotation.y=angle
+		round_shape(blossom,Vector3(0,.041,0),Vector3(.143,.062,.143),"efb746",1,12)
 	return plant
 
 func gardener(p:Node3D) -> Node3D:
