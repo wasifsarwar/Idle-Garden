@@ -115,12 +115,13 @@ async function matureProviderMigration(browser,account) {
   const fixture=require("./mobile-fixture.cjs").mobileFixture();
   const uid=account.auth.currentUser.uid, ref=doc(account.db,"gardens",uid);
   const stamp=Math.floor(Date.now()/1000);
-  const legacy={cash:fixture.legacy.cash,...fixture.legacy,time:stamp};
+  const awaySeconds=7200;
+  const legacy={cash:fixture.legacy.cash,...fixture.legacy,time:stamp-awaySeconds};
   legacy.pots=legacy.pots.map(([x,y,,kind])=>[x,y,stamp+3600,kind]);
   const endpoint="http://127.0.0.1:8080/v1/projects/demo-sprout-garden/databases/(default)/documents/gardens/"+uid;
   const seeded=await fetch(endpoint,{method:"PATCH",headers:{Authorization:"Bearer owner","content-type":"application/json"},
     body:JSON.stringify({fields:{revision:{integerValue:"8"},snapshot:{stringValue:JSON.stringify(legacy)},
-      mutation:{stringValue:randomUUID()},updatedAt:{timestampValue:new Date().toISOString()}}})});
+      mutation:{stringValue:randomUUID()},updatedAt:{timestampValue:new Date(1000*legacy.time).toISOString()}}})});
   assert.equal(seeded.status,200,"Seed pre-wallet v2 garden in local Firestore emulator");
   const deviceA=await device(browser), page=deviceA.page;
   const tap=async point=>{
@@ -136,7 +137,12 @@ async function matureProviderMigration(browser,account) {
   await menu(page);
   await legacyLogin(page,account);
   const migrated=await until(async()=>(await getDoc(ref)).data(),d=>d.wallet && d.wallet.legacyCash===legacy.cash,"migrating verified $300 cloud balance");
-  assert(migrated.wallet.cash>10000);
+  assert.equal(migrated.wallet.origin,legacy.time,"wallet pinned to the V2 garden clock before play");
+  const idleRate=legacy.pots.reduce((n,r)=>n+(r[3]==="pansy"?3:1),2*legacy.trees.length);
+  const settled=await until(async()=>(await getDoc(ref)).data(),d=>d.wallet?.flow.idle>=idleRate*awaySeconds,
+    "one legitimate away payout after migration");
+  assert.equal(settled.wallet.cash,legacy.cash+settled.wallet.flow.idle);
+  assert.equal(settled.wallet.away,1);
   await googleLogin(page,account,true);
   await page.locator("#account-close").click();
   await choose("edit","Edit","Move");

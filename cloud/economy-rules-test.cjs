@@ -33,6 +33,7 @@ async function main() {
     const ref=doc(owner.db,"gardens",uid),foreign=doc(stranger.db,"gardens",uid);
     const data=fixture(),opening=checkpoint(null,data);
     await setDoc(ref,opening);
+    console.log("Allowed owner opening checkpoint.");
     let prior=(await getDoc(ref)).data();
     assert.equal(JSON.parse(readGardenCheckpoint(prior)).cash,5000);
     await assert.rejects(getDoc(foreign),denied);
@@ -40,6 +41,7 @@ async function main() {
     let update=checkpoint(prior,data);
     await assert.rejects(setDoc(foreign,update),denied);
     await setDoc(ref,update);
+    console.log("Allowed real harvest/idle checkpoint.");
     await assert.rejects(setDoc(ref,update),denied);
     prior=(await getDoc(ref)).data();
     // Use legitimate next revision and timestamp for each isolated validation check.
@@ -53,15 +55,19 @@ async function main() {
     await assert.rejects(setDoc(ref,premature),denied);
     const future=attempt();future.wallet.at+=100000;await assert.rejects(setDoc(ref,future),denied);
     const oldStyle=attempt();delete oldStyle.wallet;await assert.rejects(setDoc(ref,oldStyle),denied);
+    console.log("Rejected foreign access, replay, unsupported balance, premature production, invalid clock, and old client.");
     data.cash-=1200;data.flows.buy+=1200;data.pots.push([1,0,1020,"pansy"]);
     await setDoc(ref,checkpoint(prior,data));
     prior=(await getDoc(ref)).data();
+    console.log("Allowed pansy purchase.");
     data.time+=11;data.away_windows++;data.cash+=500;data.flows.harvest+=500;data.picks.pansy++;
     await setDoc(ref,checkpoint(prior,data));
     prior=(await getDoc(ref)).data();
+    console.log("Allowed purchased pansy harvest.");
     data.goal_claimed=true;data.goal_ready=true;data.cash+=1000;data.flows.reward+=1000;
     await setDoc(ref,checkpoint(prior,data));
     prior=(await getDoc(ref)).data();assert.equal(JSON.parse(readGardenCheckpoint(prior)).cash,data.cash);
+    console.log("Allowed single earned reward.");
     // Seed a pre-release fixture through the emulator's local administrator interface.
     // No production endpoint or service credential is involved.
     const legacyClient=client(),legacyUid=await identify(legacyClient);
@@ -69,14 +75,19 @@ async function main() {
     const oldRaw=JSON.stringify({cash:legacy.cash,...legacy,version:4});
     const seed=await fetch("http://"+host+":8080/v1/projects/"+project+"/databases/(default)/documents/gardens/"+legacyUid,
       {method:"PATCH",headers:{Authorization:"Bearer owner","Content-Type":"application/json"},
-       body:JSON.stringify({fields:{snapshot:{stringValue:oldRaw},revision:{integerValue:"7"},mutation:{stringValue:randomUUID()},updatedAt:{timestampValue:new Date().toISOString()}}})});
+       body:JSON.stringify({fields:{snapshot:{stringValue:oldRaw},revision:{integerValue:"7"},mutation:{stringValue:randomUUID()},updatedAt:{timestampValue:new Date(Date.now()-36000000).toISOString()}}})});
     assert.ok(seed.ok,"local legacy fixture "+seed.status);
     const previous=(await getDoc(legacyRef)).data();
     const migrated=checkpoint(previous,legacy);
     const raised={...migrated,wallet:{...migrated.wallet}};replaceCash(raised,legacy.cash+1);raised.wallet.legacyCash=legacy.cash+1;
     await assert.rejects(setDoc(legacyRef,raised),denied);
     await setDoc(legacyRef,migrated);
-    assert.equal((await getDoc(legacyRef)).data().wallet.cash,legacy.cash);
+    const pinned=(await getDoc(legacyRef)).data();
+    assert.equal(pinned.wallet.cash,legacy.cash);assert.equal(pinned.snapshot,oldRaw);
+    assert.equal(pinned.wallet.started.toMillis(),previous.updatedAt.toMillis());
+    legacy.time+=36000;legacy.away_windows=1;legacy.flows.idle=28800;legacy.cash+=28800;
+    await setDoc(legacyRef,checkpoint(pinned,legacy));
+    assert.equal((await getDoc(legacyRef)).data().wallet.cash,11815584102+28800);
     console.log("Firestore emulator passed owner isolation, supported earnings and purchases, old-client denial, replay protection, controlled guest opening and exact legacy migration.");
   } finally {await Promise.all(clients.map(deleteApp));}
 }

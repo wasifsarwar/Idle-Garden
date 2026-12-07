@@ -3,100 +3,100 @@ service cloud.firestore {
   match /databases/{database}/documents {
     match /gardens/{owner} {
       function owns() { return request.auth != null && request.auth.uid == owner; }
-      function number(n, limit) { return n is int && n >= 0 && n <= limit; }
-      function high(a,b) { return a > b ? a : b; }
-      function low(a,b) { return a < b ? a : b; }
-      function positiveCounter(n) { return number(n,9007199254740991); }
-      function validFlow(f) {
-        return f.keys().hasOnly(['buy','upgrade','sell','idle','harvest','reward']) &&
-          positiveCounter(f.buy) && positiveCounter(f.upgrade) && positiveCounter(f.sell) &&
-          positiveCounter(f.idle) && positiveCounter(f.harvest) && number(f.reward,1000);
+      function sane(n) { return n is int && n>=0 && n<=9007199254740991; }
+      function high(a,b) { return a>b ? a : b; }
+      function low(a,b) { return a<b ? a : b; }
+      function header(d) {
+        return d.keys().hasOnly(['revision','snapshot','mutation','updatedAt','wallet']) &&
+          d.updatedAt==request.time && d.mutation is string && d.mutation.size()==36 &&
+          d.snapshot is string && d.snapshot.size()<=24000 && sane(d.wallet.cash) &&
+          d.wallet.cash<=9000000000000 && d.snapshot.matches('^\\{"cash":'+string(d.wallet.cash)+',.*');
       }
-      function validFlowerCounts(p) {
-        return p.keys().hasOnly(['daisy','pansy','tulip','sunflower']) &&
-          positiveCounter(p.daisy) && positiveCounter(p.pansy) && positiveCounter(p.tulip) && positiveCounter(p.sunflower);
+      // All production quantities are bounded by a finite map and a finite pot level.
+      // Asset values are catalog half-price units including the pot's upgrade investment.
+      function crop(c) {
+        return c[1] is int && c[2] is int && c[1]>=0 && c[1]<=845 &&
+          c[2]>=c[1] && c[2]<=2028;
       }
-      function zeroFlowers(p) { return p.daisy==0 && p.pansy==0 && p.tulip==0 && p.sunflower==0; }
-      // Each flower tuple stores count, total pot levels and asset value in half-price units.
-      function validCrop(c) {
-        return c is list && c.size()==3 && number(c[0],169) && number(c[1],845) && number(c[2],2028)
-          && c[1]>=c[0] && c[1]<=5*c[0] && c[2]>=c[0]+c[1] && c[2]<=12*c[0];
+      function stock(s) {
+        return crop(s.daisy) && crop(s.pansy) && crop(s.tulip) && crop(s.sunflower) &&
+          s.land is int && s.paths is int && s.cottages is int && s.pines is int &&
+          s.land>=1 && s.land<=169 && s.paths>=0 && s.pines>=0 && s.cottages>=0 &&
+          s.paths+s.pines+s.cottages<s.land && s.daisy[1]+s.pansy[1]+s.tulip[1]+s.sunflower[1]<=845;
       }
-      function validStock(s) {
-        return s.keys().hasOnly(['daisy','pansy','tulip','sunflower','land','pines','paths','cottages'])
-          && validCrop(s.daisy) && validCrop(s.pansy) && validCrop(s.tulip) && validCrop(s.sunflower)
-          && number(s.land,169) && number(s.pines,169) && number(s.paths,169) && number(s.cottages,169)
-          && s.daisy[0]+s.pansy[0]+s.tulip[0]+s.sunflower[0]+s.paths+s.cottages+s.pines+1<=s.land;
-      }
-      function net(f) { return f.harvest+f.idle+f.sell+f.reward-f.buy-f.upgrade; }
       function assets(s) {
         return 400*s.land+200*s.paths+1800*s.pines+3600*s.cottages+
           400*s.daisy[2]+600*s.pansy[2]+1100*s.tulip[2]+2000*s.sunflower[2];
       }
       function rate(s) { return s.daisy[1]+3*s.pansy[1]+5*s.tulip[1]+8*s.sunflower[1]+2*s.pines; }
-      function validDoc(d) {
-        let w=d.wallet;
-        return d.keys().hasOnly(['revision','snapshot','mutation','updatedAt','wallet'])
-          && number(d.revision,9007199254740991) && d.revision>=1 && d.updatedAt==request.time
-          && d.mutation is string && d.mutation.size()==36
-          && d.snapshot is string && d.snapshot.size()>0 && d.snapshot.size()<=24000
-          && w.keys().hasOnly(['cash','stock','flow','picks','credit','at','origin','started','claimed','legacyCash','active','away'])
-          && number(w.cash,9000000000000) && w.claimed is bool && number(w.at,32503680000)
-          && number(w.origin,32503680000) && number(w.active,32503680000) && number(w.away,32503680000) && w.started is timestamp
-          && d.snapshot.matches('^\\{"cash":'+string(w.cash)+',.*')
-          && validStock(w.stock) && validFlow(w.flow) && validFlowerCounts(w.picks) && validFlowerCounts(w.credit);
-      }
       function opens(w) {
-        return w.started==request.time && w.origin==w.at && w.active==0 && w.away==0 && w.flow.buy==0 && w.flow.upgrade==0 &&
-          w.flow.harvest==0 && w.flow.sell==0 && w.flow.idle==0 && w.flow.reward==0 && zeroFlowers(w.picks)
-          && w.credit.daisy==w.stock.daisy[1]*3 && w.credit.pansy==w.stock.pansy[1]*7 &&
-          w.credit.tulip==w.stock.tulip[1]*10 && w.credit.sunflower==w.stock.sunflower[1]*14;
+        let s=w.stock;
+        return w.origin==w.at && w.at is int && w.at>=0 && w.at<=32503680000 &&
+          w.active==0 && w.away==0 && w.claimed is bool && stock(s) &&
+          w.flow=={'buy':0,'upgrade':0,'sell':0,'idle':0,'harvest':0,'reward':0} &&
+          w.picks=={'daisy':0,'pansy':0,'tulip':0,'sunflower':0} &&
+          w.credit=={'daisy':s.daisy[1]*3,'pansy':s.pansy[1]*7,'tulip':s.tulip[1]*10,'sunflower':s.sunflower[1]*14};
       }
-      function validMigration(d) {
-        // V2 Godot saves start with a canonical integral cash field. Only a preexisting
-        // server-held legacy balance can become this owner's opening wallet.
-        return opens(d.wallet) && d.wallet.legacyCash==d.wallet.cash &&
-          resource.data.snapshot.matches('^\\{"cash":'+string(d.wallet.cash)+',.*');
+      function migrate(d) {
+        return d.wallet.legacyCash==d.wallet.cash && d.snapshot==resource.data.snapshot &&
+          d.wallet.started==resource.data.updatedAt && d.wallet.started<=request.time && opens(d.wallet);
       }
-      function budget(o,n,k,seconds,halfPrice,spend,elapsed) {
-        let growth=high(o.stock[k][1],n.stock[k][1])+int(spend / halfPrice);
-        let levels=int((n.flow.upgrade-o.flow.upgrade) / halfPrice);
-        let left=o.credit[k]+low(4*o.credit[k],levels*seconds)+elapsed*growth-(n.picks[k]-o.picks[k])*seconds;
-        return n.picks[k]>=o.picks[k] && left>=0 && n.credit[k]==low(left,n.stock[k][1]*seconds);
+      function flow(a,b) {
+        // Old values are already valid. Checking type and monotonicity together reduces
+        // the evaluator cost on every checkpoint.
+        return b.buy is int && b.buy>=a.buy && b.upgrade is int && b.upgrade>=a.upgrade &&
+          b.harvest is int && b.harvest>=a.harvest && b.idle is int && b.idle>=a.idle &&
+          b.sell is int && b.sell>=a.sell && b.reward is int && b.reward>=a.reward && b.reward<=1000;
       }
-      function production(o,n,spend,elapsed) {
-        let earned=(n.picks.daisy-o.picks.daisy)*200+(n.picks.pansy-o.picks.pansy)*500+
-          (n.picks.tulip-o.picks.tulip)*800+(n.picks.sunflower-o.picks.sunflower)*1400;
-        let payment=n.flow.harvest-o.flow.harvest;
-        let credited=payment+(n.flow.idle-o.flow.idle)+(n.flow.sell-o.flow.sell)+(n.flow.reward-o.flow.reward);
-        let played=n.active-o.active;
+      function flower(o,n,k,sec,price,spend,dt) {
+        let picked=n.picks[k]-o.picks[k];
+        let oldCredit=o.credit[k];
+        let newCredit=n.credit[k];
+        let planted=n.stock[k][1];
+        // An unchanged receipt and unchanged reserve consume no additional entitlement.
+        return n.picks[k] is int && newCredit is int && picked>=0 && newCredit>=0 && newCredit<=planted*sec &&
+          ((picked==0 && newCredit<=oldCredit) ||
+            newCredit+picked*sec <= oldCredit +
+              low(4*oldCredit,int((n.flow.upgrade-o.flow.upgrade) / price)*sec) +
+              dt*(high(o.stock[k][1],planted)+int(spend / price)));
+      }
+      function harvested(a,b) {
+        return (b.daisy-a.daisy)*200+(b.pansy-a.pansy)*500+(b.tulip-a.tulip)*800+(b.sunflower-a.sunflower)*1400;
+      }
+      function growing(o,n,cost,dt) {
+        return flower(o,n,'daisy',3,400,cost,dt) && flower(o,n,'pansy',7,600,cost,dt) &&
+          flower(o,n,'tulip',10,1100,cost,dt) && flower(o,n,'sunflower',14,2000,cost,dt);
+      }
+      function timing(o,n,cost,dt) {
+        let active=n.active-o.active;
         let away=n.away-o.away;
-        return payment<=earned && (payment==earned || o.cash+credited>=9000000000000) &&
-          played>=0 && away>=0 && played+11*away<=elapsed &&
-          n.flow.idle-o.flow.idle<=low(elapsed,played+28800*away)*(high(rate(o.stock),rate(n.stock))+int(spend / 100)) &&
-          budget(o,n,'daisy',3,400,spend,elapsed) && budget(o,n,'pansy',7,600,spend,elapsed) &&
-          budget(o,n,'tulip',10,1100,spend,elapsed) && budget(o,n,'sunflower',14,2000,spend,elapsed);
+        return dt>=0 && n.at is int && n.active is int && n.away is int &&
+          n.at-n.origin<=int((request.time.toMillis()-n.started.toMillis()) / 1000)+120 &&
+          active>=0 && away>=0 && active+11*away<=dt &&
+          n.flow.idle-o.flow.idle<=low(dt,active+28800*away)*(high(rate(o.stock),rate(n.stock))+int(cost / 100));
       }
-      function walletStep(o,n) {
-        let spend=n.flow.buy-o.flow.buy+n.flow.upgrade-o.flow.upgrade;
-        let elapsed=n.at-o.at;
-        return n.started==o.started && n.origin==o.origin && n.get('legacyCash',-1)==o.get('legacyCash',-1)
-          && elapsed>=0 && n.at-n.origin <= int((request.time.toMillis()-n.started.toMillis()) / 1000)+120
-          && n.flow.buy>=o.flow.buy && n.flow.upgrade>=o.flow.upgrade && n.flow.sell>=o.flow.sell
-          && n.flow.harvest>=o.flow.harvest && n.flow.idle>=o.flow.idle && n.flow.reward>=o.flow.reward
-          && n.cash==o.cash+net(n.flow)-net(o.flow)
-          && (n.claimed==o.claimed ? n.flow.reward==o.flow.reward :
-              (!o.claimed && n.claimed && n.flow.reward-o.flow.reward<=1000))
-          && assets(n.stock)-assets(o.stock)+2*(n.flow.sell-o.flow.sell)<=spend
-          && production(o,n,spend,elapsed);
+      function step(o,n) {
+        let a=o.flow;
+        let b=n.flow;
+        let spend=b.buy-a.buy+b.upgrade-a.upgrade;
+        let harvestedCash=b.harvest-a.harvest;
+        let proceeds=harvestedCash+(b.idle-a.idle)+(b.sell-a.sell)+(b.reward-a.reward);
+        let total=harvested(o.picks,n.picks);
+        let dt=n.at-o.at;
+        return n.started==o.started && n.origin==o.origin && (n.stock==o.stock || stock(n.stock)) &&
+          n.claimed is bool && (n.claimed==o.claimed ? b.reward==a.reward : (!o.claimed && n.claimed)) &&
+          flow(a,b) && n.cash==o.cash+proceeds-spend &&
+          harvestedCash<=total && (harvestedCash==total || o.cash+proceeds>=9000000000000) &&
+          assets(n.stock)-assets(o.stock)+2*(b.sell-a.sell)<=spend &&
+          timing(o,n,spend,dt) && growing(o,n,spend,dt);
       }
       allow get, delete: if owns();
-      allow create: if owns() && validDoc(request.resource.data) && request.resource.data.revision==1
-        && request.resource.data.wallet.cash<=10000 && !('legacyCash' in request.resource.data.wallet)
-        && opens(request.resource.data.wallet);
-      allow update: if owns() && validDoc(request.resource.data) && request.resource.data.revision==resource.data.revision+1
-        && request.resource.data.mutation!=resource.data.mutation
-        && ('wallet' in resource.data ? walletStep(resource.data.wallet,request.resource.data.wallet) : validMigration(request.resource.data));
+      allow create: if owns() && request.resource.data.revision==1 && header(request.resource.data) &&
+        request.resource.data.wallet.cash<=10000 && request.resource.data.wallet.started==request.time &&
+        opens(request.resource.data.wallet);
+      allow update: if owns() && request.resource.data.revision==resource.data.revision+1 &&
+        request.resource.data.mutation!=resource.data.mutation && header(request.resource.data) &&
+        ('wallet' in resource.data ? step(resource.data.wallet,request.resource.data.wallet) : migrate(request.resource.data));
     }
   }
 }

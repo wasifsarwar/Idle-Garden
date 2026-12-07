@@ -118,10 +118,11 @@ export function makeGardenCheckpoint(record,raw,mutation,stamp) {
     // Anchor migration to money already stored by the previous release. Local v4 copies
     // carry no verifiable incremental earnings; the original guest/device save remains intact.
     const prior=parse(record.snapshot);
-    const openingCash=prior.cash;
-    d.cash=openingCash; d.flows=zero(FLOW); d.picks=zero(SPECIES); d.active_seconds=0; d.away_windows=0;
-    wallet=opening(d,stamp);
-    wallet.legacyCash=openingCash;
+    wallet=opening(prior,record.updatedAt ?? stamp);
+    wallet.legacyCash=prior.cash;
+    // Pin the old snapshot byte-for-byte before the game upgrades it or applies away
+    // earnings. Old server commit time anchors the first absence across the upgrade.
+    return {revision:record.revision+1,snapshot:record.snapshot,wallet,mutation,updatedAt:stamp};
   } else {
     // A new owner may arrive with guest play but no previous trusted history.
     // Guest onboarding already reset counters before switching to this account.

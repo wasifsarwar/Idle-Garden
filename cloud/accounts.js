@@ -124,6 +124,20 @@ function walletChanged(before,after) {
     return [...new Set([...Object.keys(a),...Object.keys(b)])].some(k=>(a[k] || 0)!==(b[k] || 0));
   });
 }
+// A legacy wallet always opens on the last server-held island. An offline device
+// with different inventory then goes through the same priced layout conflict as any two devices.
+function pinLegacyWallet(tx,ref,record,mutation) {
+  const pinned=makeGardenCheckpoint(record,record.snapshot,mutation,serverTimestamp());
+  tx.set(ref,pinned);
+  return pinned;
+}
+async function getPromotedRecord(ref) {
+  const mutation=crypto.randomUUID();
+  return runTransaction(db,async tx=>{
+    const record=(await tx.get(ref)).data();
+    return record && !record.wallet ? pinLegacyWallet(tx,ref,record,mutation) : record;
+  });
+}
 async function flush() {
   if (!current || !table || !table.dirty || syncing || remoteConflict || fatal || transitioning) return;
   const id = epoch, uid = current.uid;
@@ -135,6 +149,8 @@ async function flush() {
     const ref = doc(db,"gardens",uid);
     const outcome = await runTransaction(db,async tx => {
       const record = (await tx.get(ref)).data();
+      // Reconnecting a V2 cache also must first establish the server wallet before accepting device edits.
+      if (record && !record.wallet) return {conflict:pinLegacyWallet(tx,ref,record,crypto.randomUUID())};
       if (record?.mutation === pending.op) return {rev:record.revision,raw:readGardenCheckpoint(record)};
       if ((record?.revision || 0) !== pending.base) return {conflict:record};
       const next=makeGardenCheckpoint(record || null,pending.raw,pending.op,serverTimestamp());
@@ -178,22 +194,28 @@ async function activate(user) {
   const id=++epoch;
   clearTimeout(timer); timer=null; syncing=false; remoteConflict=null; fatal=""; note="";
   current=user; table=null; transitioning=true; render();
+  let promoted=false;
   try {
     if (!user) { apply("",""); return; }
+    const ref=doc(db,"gardens",user.uid);
     let row=read(user.uid), cloud, online=false;
-    try { cloud=(await getDoc(doc(db,"gardens",user.uid))).data(); online=true; }
+    try { cloud=(await getDoc(ref)).data(); online=true; }
     catch (err) {
       if (err.code==="permission-denied") throw new Error("Cloud access is unavailable. Your garden is safe on this device.");
       if (!row) throw new Error("Connect to the internet to open this account’s garden for the first time.");
     }
     if (id!==epoch) return;
-    if (online && cloud && !row?.dirty) row={rev:cloud.revision,raw:readGardenCheckpoint(cloud),dirty:false};
-    // Stored V2 caches predate the account wallet. Preserve the local layout but only migrate verified cloud coins.
-    if (online && cloud && row?.dirty && !cloud.wallet && !JSON.parse(row.raw).flows) {
-      const old=JSON.parse(row.raw);
-      old.cash=JSON.parse(readGardenCheckpoint(cloud)).cash;
-      row.raw=JSON.stringify(old);
-      row.pending=null;
+    if (cloud && !cloud.wallet) {
+      // The previous client may have committed its last save before losing its reply.
+      if (row?.pending?.op===cloud.mutation && row.raw===row.pending.raw) row=null;
+      cloud=await getPromotedRecord(ref);
+      if (id!==epoch) return;
+      if (!cloud?.wallet) throw new Error("The cloud garden changed during migration. Reconnect to open it.");
+      promoted=true;
+    }
+    if (cloud && !row?.dirty) row={rev:cloud.revision,raw:readGardenCheckpoint(cloud),dirty:false};
+    else if (cloud && row?.dirty && row.rev!==cloud.revision && cloud.mutation!==row.pending?.op) {
+      remoteConflict=cloud;
     }
     if (!row) {
       if (!online || !guest) throw new Error("Your garden is still opening. Try Sync now in a moment.");
@@ -207,7 +229,7 @@ async function activate(user) {
   finally {
     if (id===epoch) {
       transitioning=false; render();
-      if (table?.dirty && (table.rev===0 || table.pending)) void flush(); else schedule();
+      if (table?.dirty && (promoted || table.rev===0 || table.pending)) void flush(); else schedule();
     }
   }
 }
