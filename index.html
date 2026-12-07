@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta property="og:title" content="Sprout Idle Garden">
 <meta name="description" content="Grow flowers, plant pines, and build a little island garden. Your garden saves as you play.">
-<meta name="application-version" content="2.2.1">
+<meta name="application-version" content="3.0.0">
 <script id="garden-runtime-loader">// Inserted into the export's head. Only the Godot runtime uses this transport.
 (() => {
   const prefix = "engine-fc74679e3b97f768";
@@ -320,13 +320,13 @@ dialog .foot {
 <div class="actions" id="account-member" hidden><button id="account-sync">Sync now</button><button id="account-link-google">Link Google to this garden</button><button id="account-link-email">Enable email-link sign-in</button><button id="account-out">Sign out</button></div>
 <div class="foot"><button class="link" id="account-backup">Backup options</button><button id="account-close">Close</button></div>
 </dialog>
-<script src="accounts-b724efd069fab1d6.js"></script>
+<script src="accounts-0e8ded7f37ab85a1.js"></script>
 <script src="engine-dc39fd40cd457936.js"></script>
 <script>
 const canvas = document.querySelector("canvas");
 const splash = document.querySelector("#splash");
 const message = document.querySelector("#message");
-const config = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":true,"fileSizes":{"index.pck":128432,"index.wasm":39514754,"garden-68f6c5e9c73d940b.pck":128432},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4,"mainPack":"garden-68f6c5e9c73d940b.pck"};
+const config = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":true,"fileSizes":{"index.pck":138512,"index.wasm":39514754,"garden-fd2677685bb9cf89.pck":138512},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4,"mainPack":"garden-fd2677685bb9cf89.pck"};
 async function play() {
   const engine = new Engine(config);
   await engine.startGame({
