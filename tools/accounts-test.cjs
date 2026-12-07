@@ -9,6 +9,8 @@ const production = require("../cloud/firebase-config.json");
 const url = new URL(process.argv[2] || "http://127.0.0.1:8000");
 const emulator = ["localhost","127.0.0.1"].includes(url.hostname) && url.searchParams.get("emulator") === "1";
 const config = emulator ? {projectId:"demo-sprout-garden",apiKey:"demo-key",appId:"1:123:web:demo"} : production;
+const controls=process.env.GARDEN_MOBILE_FIXTURE || emulator ? require("./mobile-fixture.cjs").mobileFixture()
+  : {world:{starter:[231,454],bed:[220,419]},screens:{opening:{Save:[381,94]}}};
 const sleep = ms => new Promise(resolve=>setTimeout(resolve,ms));
 async function until(read, accepts, label, maxMs=35000) {
   const end=Date.now()+maxMs;
@@ -63,7 +65,7 @@ async function device(browser) {
   return {ctx,page};
 }
 async function menu(page) {
-  await page.touchscreen.tap(381,94);
+  await page.touchscreen.tap(...controls.screens.opening.Save);
   await page.locator("#account-dialog[open]").waitFor({timeout:12000});
 }
 async function legacyLogin(page,account) {
@@ -74,19 +76,20 @@ async function legacyLogin(page,account) {
   await page.locator("#account-member").waitFor({timeout:25000});
 }
 async function googleLogin(page,account,link=false) {
-  const wait=page.waitForEvent("popup");
-  await page.locator(link?"#account-link-google":"#account-google").click();
-  const popup=await wait;
+  const [popup]=await Promise.all([page.waitForEvent("popup"),page.locator(link?"#account-link-google":"#account-google").click()]);
   if (!emulator) {
     await popup.waitForURL(/^https:\/\/accounts\.google\.com\//,{timeout:30000,waitUntil:"commit"});
     await popup.close();
     return;
   }
-  await popup.locator("#add-account-button").waitFor();
+  await popup.waitForURL("**/emulator/auth/handler?**",{waitUntil:"domcontentloaded"});
+  const add=popup.getByRole("button",{name:"Add new account"});
+  await add.waitFor();
+
   const existing=popup.locator(".js-reuse-account").filter({hasText:account.email});
   if(await existing.count()) await existing.first().click();
   else {
-    await popup.locator("#add-account-button").click();
+    await add.click();
     await popup.locator("#email-input").fill(account.email);
     await popup.locator("#display-name-input").fill("Garden tester");
     await popup.locator("#sign-in").click();
@@ -107,12 +110,12 @@ async function askForEmailLink(page,owner) {
 async function harvest(page,uid,minimum) {
   // The starter flower ripens after three seconds initially, then every seven.
   await until(()=>disk(page,uid),g=>g && Math.floor(Date.now()/1000)>=g.pots[0][2],"starter flower is ripe");
-  await page.touchscreen.tap(231,452);
+  await page.touchscreen.tap(...controls.world.starter);
   return until(()=>disk(page,uid),g=>g?.harvests>=minimum,"ripe starter flower harvest");
 }
 async function matureProviderMigration(browser,account) {
   assert(emulator,"Legacy fixture seeding is restricted to the local emulator");
-  const fixture=require("./mobile-fixture.cjs").mobileFixture();
+  const fixture=controls;
   const uid=account.auth.currentUser.uid, ref=doc(account.db,"gardens",uid);
   const stamp=Math.floor(Date.now()/1000);
   const awaySeconds=7200;
@@ -260,11 +263,18 @@ async function main() {
       await second.ctx.close();
       // One phone moves an object offline while a signed-in session edits its own avatar.
       await freshDevice.setOffline(true);
-      await mobile.mouse.move(231,452);
-      await mobile.mouse.down();
-      await sleep(650);
-      await mobile.mouse.move(220,419,{steps:8});
-      await mobile.mouse.up();
+      // Exercise the same physical touch sequence as a phone, including Godot's long-press threshold.
+      const touchSession=await freshDevice.newCDPSession(mobile);
+      const touch=(type,point)=>touchSession.send("Input.dispatchTouchEvent",{
+        type,touchPoints:point ? [{x:point[0],y:point[1],id:0}] : []
+      });
+      try {
+        await touch("touchStart",controls.world.starter);
+        await sleep(650);
+        await touch("touchMove",controls.world.bed);
+        await sleep(100);
+        await touch("touchEnd");
+      } finally {await touchSession.detach();}
       await until(()=>disk(mobile,user.uid),g=>g?.goal_ready,"offline pot move saved on-device");
       const {makeGardenCheckpoint}=await import("../cloud/economy.js");
       await runTransaction(owner.db,async tx=>{

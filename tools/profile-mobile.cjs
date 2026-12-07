@@ -107,6 +107,57 @@ async function measure(browser,version,size,fixture) {
     return result;
   } finally {await context.close();}
 }
+// The candidate is served from the runner while the browser sees the project's
+// authorized hostname for Firebase Authentication. Every profile here is disposable.
+async function verifyAccountRecovery(browser) {
+  const appUrl="https://wasifsarwar.github.io/Idle-Garden/";
+  const context=await browser.newContext({viewport:{width:420,height:760},hasTouch:true,deviceScaleFactor:1});
+  try {
+    await context.route(appUrl+"**",async route=>{
+      const requested=new URL(route.request().url());
+      const asset=requested.pathname.slice(new URL(appUrl).pathname.length);
+      const local=new URL("/candidate/"+asset,baseUrl);
+      local.search=requested.search;
+      const response=await route.fetch({url:local.href});
+      await route.fulfill({response});
+    });
+    // Simulate a browser's popup-blocked return value for the first tap.
+    // The next tap goes through the browser's actual window.open implementation.
+    await context.addInitScript(({appUrl})=>{
+      if(window.top!==window || !location.href.startsWith(appUrl)) return;
+      window.gardenPopupTest={blocked:true,attempts:0,trusted:0};
+      const nativeOpen=window.open.bind(window);
+      window.open=(...args)=>{
+        window.gardenPopupTest.attempts++;
+        return window.gardenPopupTest.blocked ? null : nativeOpen(...args);
+      };
+      document.addEventListener("click",event=>{
+        if(event.isTrusted && event.target.closest?.("#account-google")) window.gardenPopupTest.trusted++;
+      },true);
+    },{appUrl});
+    const page=await context.newPage();
+    await boot(page,appUrl);
+    await checkSave(page,()=>true,"initial local garden for sign-in test");
+    const fixture=JSON.parse(fs.readFileSync(directory+"/controls.json","utf8"));
+    await page.touchscreen.tap(...fixture.screens.opening.Save);
+    await page.locator("#account-dialog[open]").waitFor();
+    const google=page.getByRole("button",{name:"Continue with Google"});
+    await google.tap();
+    await page.getByRole("status").filter({hasText:"Allow the sign-in popup"}).waitFor({timeout:45000});
+    assert.equal(await page.getByRole("button",{name:"Email me a sign-in link"}).isEnabled(),true);
+    await page.evaluate(()=>{window.gardenPopupTest.blocked=false;});
+    const [popup]=await Promise.all([page.waitForEvent("popup",{timeout:45000}),google.tap()]);
+    await popup.close();
+    await page.locator("#account-status").filter({hasText:/canceled|window closed/i}).waitFor({timeout:45000});
+    const probe=await page.evaluate(()=>window.gardenPopupTest);
+    assert.equal(probe.trusted,2,"both Google attempts were triggered by a player tap");
+    assert.ok(probe.attempts>=2,"both requests reached the browser popup boundary");
+    await page.locator("#account-close").tap();
+    await page.touchscreen.tap(...fixture.world.starter);
+    await checkSave(page,g=>g.harvests===1,"guest can still harvest after canceling Google");
+    console.log(engine+" account UI: blocked Google popup recovered to the email option, actual popup canceled and guest harvest saved.");
+  } finally {await context.close();}
+}
 (async()=>{
   const browser=engine==="webkit"?await webkit.launch():await chromium.launch({channel:"chrome",args:["--enable-unsafe-swiftshader"]});
   try {
@@ -119,5 +170,6 @@ async function measure(browser,version,size,fixture) {
       }
     }
     fs.writeFileSync(directory+"/profile-"+engine+".json",JSON.stringify(results,null,2));
+    await verifyAccountRecovery(browser);
   } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

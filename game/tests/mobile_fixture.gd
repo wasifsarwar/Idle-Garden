@@ -101,6 +101,7 @@ func run() -> void:
 	game.update_hud()
 	await settle_layout()
 	coords("mature_home",Garden.HOME,.55)
+	coords("mature_home",Garden.HOME,.6)
 	coords("mature_pansy",Vector2i(0,-2),.46)
 	coords("mature_empty",Vector2i(1,2),0)
 	coords("mature_empty_two",Vector2i(2,2),0)
