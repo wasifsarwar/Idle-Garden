@@ -177,10 +177,27 @@ func run() -> void:
 	await settle_layout()
 	result.screens.paving=screen()
 	game.hud.close_panels()
-	for cell in [Vector2i(-4,0),Vector2i(4,0),Vector2i(0,-4),Vector2i(0,4)]:
+	for cell in [Vector2i(-4,0),Vector2i(0,-4),Vector2i(0,4)]:
 		if game.mode!="land": game.select_tool("land")
 		coords("edge_%d_%d"%[cell.x,cell.y],cell,-.345)
 		game.interact(cell)
+	# Two bridges continue the sidewalk row east to a one-tile islet. Each purchase reframes
+	# the camera, so every tap position is recorded just before its matching interaction.
+	game.select_tool("bridge")
+	coords("bridge_first",Vector2i(4,0),-.345)
+	game.interact(Vector2i(4,0))
+	coords("bridge_next",Vector2i(5,0),-.345)
+	game.interact(Vector2i(5,0))
+	game.select_tool("land")
+	coords("islet_land",Vector2i(6,0),-.345)
+	game.interact(Vector2i(6,0))
+	game.reset_tool()
+	game._frame_camera()
+	coords("islet_pot",Vector2i(6,0),0)
+	if [4,5,6].map(func(x:int): return game.garden.ground.get(Vector2i(x,0)))!=["bridge","bridge","grass"]:
+		push_error("Could not build the bridge route to the islet")
+		quit(1)
+		return
 	var output:=FileAccess.open(args[1],FileAccess.WRITE)
 	output.store_string(JSON.stringify(result))
 	output.close()

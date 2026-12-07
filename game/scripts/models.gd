@@ -17,13 +17,11 @@ const STONE_COLORS := {
 	"path_sandstone": ["e4c79e","d6b488","e0bf96"],
 	"path_seaglass": ["82b5ae","9ac9bf","72a59f"]
 }
+const PLANKS := ["a68d72","9d8468","aa9478","a38a6e","9f866a","a99276","a28a6d"]
 
 func tile(p: Node3D, cell: Vector2i, kind: String, finish: String = "") -> Node3D:
 	var g:=group(p,Vector3(cell.x,0,cell.y))
-	var shade := box(g,Vector3(.12,-.374,.13),Vector3(.996,.006,.996),"74b5c3")
-	shade.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	shade.material_override=mat("74b5c3")
-	mat("74b5c3").shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+	_shade(g)
 	var noise_i := absi(cell.x*37+cell.y*17)%3
 	var key:="tile/%s/%s/%d" % [kind,finish,noise_i]
 	var top:=group(g)
@@ -31,6 +29,11 @@ func tile(p: Node3D, cell: Vector2i, kind: String, finish: String = "") -> Node3
 	_build_tile(top,kind,finish,noise_i)
 	bake(top,key)
 	return g
+
+# Darker water under each island cell, offset toward the viewer like a soft shadow.
+func _shade(g:Node3D) -> void:
+	var shade := box(g,Vector3(.12,-.374,.13),Vector3(.996,.006,.996),unlit("74b5c3"))
+	shade.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 func _build_tile(g:Node3D,kind:String,finish:String,noise_i:int) -> void:
 	box(g,Vector3(0,-0.20,0),Vector3(0.997,0.28,0.997),["997d95","92768f","a1849c"][noise_i%3])
@@ -52,6 +55,45 @@ func _build_tile(g:Node3D,kind:String,finish:String,noise_i:int) -> void:
 			blade.rotation.z=0.17
 			if i==0:
 				pebble(g,Vector3(x+0.02,0.019,z-0.08),Vector3(.059,.034,.048),"d6d8a5")
+
+# A walkable deck over water. Bit i of links is set when cell + Garden.STEPS[i] belongs to
+# the island, in STEPS order: up, right, down, left. The deck is flush with the sidewalk stones.
+func bridge(p: Node3D, cell: Vector2i, links: int) -> Node3D:
+	var g:=group(p,Vector3(cell.x,0,cell.y))
+	_shade(g)
+	var top:=group(g)
+	var key:="bridge/%d" % links
+	if use_baked(top,key): return g
+	_build_bridge(top,links)
+	bake(top,key)
+	return g
+
+func _build_bridge(g:Node3D,links:int) -> void:
+	# Planks lie across the busier direction of travel. Ties (corners, crossings and a lone
+	# deck) keep the walkway along x.
+	var along_z:=int(links&1>0)+int(links&4>0)
+	var along_x:=int(links&2>0)+int(links&8>0)
+	var deck:=group(g)
+	if along_z>along_x: deck.rotation.y=PI/2
+	box(deck,Vector3(0,-.004,0),Vector3(1,.04,1),"6f5446")
+	for i in 7:
+		box(deck,Vector3((i-3)/7.0,.032,0),Vector3(.128,.036,1),PLANKS[i])
+	# Each open side gets a low rail on posts that stand in rippled water, built facing local -z.
+	# Rails on adjacent open sides share a corner post; a rail ends on a post at the cell edge
+	# where the walkway continues.
+	for i in 4:
+		if links&(1<<i): continue
+		var side:=group(g)
+		side.rotation.y=-i*PI/2
+		var left:=links&(1<<((i+3)%4))>0
+		var right:=links&(1<<((i+1)%4))>0
+		var from:=-.5 if left else -.46
+		var to:=.5 if right else .46
+		for x:float in ([from,0.0,to] if left else [0.0,to]):
+			box(side,Vector3(x,-.11,-.46),Vector3(.045,.64,.045),"80604e")
+			round_shape(side,Vector3(x,-.368,-.46),Vector3(.11,.004,.11),"90b2b9",1,8)
+		box(side,Vector3((from+to)/2,.2,-.46),Vector3(to-from+.045,.03,.055),"9d795d")
+		box(side,Vector3((from+to)/2,.125,-.46),Vector3(to-from,.02,.03),"8a6a52")
 
 func cottage(p: Node3D, cell:Vector2i, starter:bool) -> Node3D:
 	var g:=group(p,Vector3(cell.x,0,cell.y))

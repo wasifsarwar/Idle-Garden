@@ -86,6 +86,51 @@ func _draw() -> void:
 			draw_rect(Rect2(-5,-6,10,8),Color("#ffcc6c"))
 			draw_rect(Rect2(-5,-6,10,8),Color("#536b69"),false,1.5)
 			face([Vector2(-7,-6),Vector2(0,-11),Vector2(7,-6)],"536b69")
+		"fountain":
+			face([Vector2(-10,3),Vector2(10,3),Vector2(8,9),Vector2(-8,9)],"9eb8be")
+			draw_line(Vector2(-9,3),Vector2(9,3),Color("#6fbdc2"),2.5,true)
+			draw_rect(Rect2(-1.5,-3,3,6),Color("#8da6ae"))
+			face([Vector2(-6,-4),Vector2(6,-4),Vector2(3,-1),Vector2(-3,-1)],"9eb8be")
+			draw_line(Vector2(-5,-4),Vector2(5,-4),Color("#6fbdc2"),2,true)
+			draw_circle(Vector2(0,-7),2.2,Color("#8fd3d8"),true,-1,true)
+			draw_circle(Vector2(0,-9.5),1.4,Color("#c9eef0"),true,-1,true)
+		"coffee":
+			for x:float in [-8,8]:
+				draw_line(Vector2(x,-5),Vector2(x,1),Color("#5a5f63"),1.2,true)
+			# Four awning stripes widen toward the scalloped front edge.
+			for i in 4:
+				var stripe:="d9776f" if i%2==0 else "f3e3c7"
+				face([Vector2(-8+4*i,-10),Vector2(-4+4*i,-10),Vector2(-5+5*i,-5),Vector2(-10+5*i,-5)],stripe)
+				draw_circle(Vector2(-7.5+5*i,-5),2.2,Color(stripe),true,-1,true)
+			draw_rect(Rect2(-10,1,20,2),Color("#c08a5f"))
+			draw_rect(Rect2(-8,3,16,5),Color("#7ea5b8"))
+			draw_circle(Vector2(3,8),3,Color("#4f5759"),true,-1,true)
+			draw_circle(Vector2(3,8),1.1,Color("#e3cfa4"),true,-1,true)
+		"lamp":
+			draw_circle(Vector2(0,-5),7,Color("#ffe9a6",.35),true,-1,true)
+			draw_rect(Rect2(-1,-1,2,9),Color("#4d6465"))
+			face([Vector2(-4,10),Vector2(4,10),Vector2(2,7),Vector2(-2,7)],"4d6465")
+			draw_circle(Vector2(0,-5),3.6,Color("#ffe9a6"),true,-1,true)
+			draw_rect(Rect2(-2.5,-1.6,5,1.4),Color("#4d6465"))
+			face([Vector2(-3.5,-8),Vector2(3.5,-8),Vector2(0,-11)],"4d6465")
+		"bridge":
+			# A railed plank deck crosses a water tile on short piles.
+			face([Vector2(-11,1),Vector2(0,7),Vector2(11,1),Vector2(11,3),Vector2(0,9),Vector2(-11,3)],"7fbfcc")
+			face([Vector2(-11,1),Vector2(0,-5),Vector2(11,1),Vector2(0,7)],"a3d9e0")
+			var near:=[Vector2(-8.8,2.2),Vector2(-2.2,5.8)]
+			var far:=[Vector2(2.2,-3.8),Vector2(8.8,-.2)]
+			for pile:Vector2 in [near[0],near[1],far[1]]:
+				draw_line(pile,pile+Vector2(0,4.5),Color("#7a5c4a"),1.5)
+			var drop:=Vector2(0,1.5)
+			face([near[0],near[1],far[1],far[1]+drop,near[1]+drop,near[0]+drop],"9a6f52")
+			face([near[0],far[0],far[1],near[1]],"d9a878")
+			for t:float in [.25,.5,.75]:
+				draw_line(near[0].lerp(far[0],t),near[1].lerp(far[1],t),Color("#b48660"),1,true)
+			for side in 2:
+				for t:float in [0,.5,1]:
+					var foot:Vector2=near[side].lerp(far[side],t)
+					draw_line(foot,foot+Vector2(0,-3.5),Color("#8f6a4f"),1.2)
+				draw_line(near[side]+Vector2(0,-3.5),far[side]+Vector2(0,-3.5),Color("#8f6a4f"),1.5,true)
 		"pine":
 			draw_rect(Rect2(-2,4,4,6),Color("#886d61"))
 			face([Vector2(0,-6),Vector2(9,5),Vector2(-9,5)],"478779")

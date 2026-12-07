@@ -55,6 +55,17 @@ function replaceCash(record, cash) {
   record.snapshot = JSON.stringify({ ...JSON.parse(record.snapshot), cash });
 }
 
+// Claim extra daisy picks and their payout on top of an otherwise genuine checkpoint.
+function addDaisyPicks(record, picks) {
+  replaceCash(record, record.wallet.cash + picks * 200);
+  record.wallet.picks.daisy += picks;
+  record.wallet.flow.harvest += picks * 200;
+  record.proof.paid += picks * 200;
+  record.delta.pay += picks * 200;
+  record.proof.picks[0] += picks;
+  record.delta.picks[0] += picks;
+}
+
 async function assertRejectedUpdates(ref, prior, checkpoint, readGardenCheckpoint) {
   // Use legitimate next revision and timestamp for each isolated validation check.
   const attempt = () => checkpoint(prior, JSON.parse(readGardenCheckpoint(prior)));
@@ -67,13 +78,7 @@ async function assertRejectedUpdates(ref, prior, checkpoint, readGardenCheckpoin
   await assert.rejects(setDoc(ref, snapshot), denied);
 
   const premature = attempt();
-  replaceCash(premature, prior.wallet.cash + 1000);
-  premature.wallet.picks.daisy += 5;
-  premature.wallet.flow.harvest += 1000;
-  premature.proof.paid += 1000;
-  premature.delta.pay += 1000;
-  premature.proof.picks[0] += 5;
-  premature.delta.picks[0] += 5;
+  addDaisyPicks(premature, 5);
   await assert.rejects(setDoc(ref, premature), denied);
 
   const future = attempt();
@@ -185,6 +190,117 @@ async function testMixedHarvest(apps, checkpoint, readGardenCheckpoint) {
   );
 }
 
+async function testBridge(apps, checkpoint, readGardenCheckpoint) {
+  const { ref } = await createPlayer(apps);
+  const garden = fixture();
+  await setDoc(ref, checkpoint(null, garden));
+  garden.ground.push([2, 1, "bridge"]);
+  garden.cash -= 600;
+  garden.flows.buy += 600;
+  await setDoc(ref, checkpoint(await read(ref), garden));
+  const bridged = await read(ref);
+  assert.equal(bridged.wallet.stock.bridges, 1);
+  garden.ground.pop();
+  garden.cash += 300;
+  garden.flows.sell += 300;
+  await setDoc(ref, checkpoint(bridged, garden));
+  assert.equal(JSON.parse(readGardenCheckpoint(await read(ref))).cash, garden.cash);
+  console.log("Allowed a bridge purchase and its resale for half.");
+}
+
+async function testLamps(apps, checkpoint, readGardenCheckpoint) {
+  const { ref } = await createPlayer(apps);
+  const garden = fixture();
+  garden.pots = [[1, 1, 1000, "daisy"]];
+  await setDoc(ref, checkpoint(null, garden));
+  let prior = await read(ref);
+
+  // The ripe daisy pays one level higher, as if lit, although the island has no lamp.
+  const picked = { ...garden, cash: garden.cash + 200, picks: { ...garden.picks, daisy: 1 } };
+  picked.flows = { ...garden.flows, harvest: 200 };
+  const unlit = checkpoint(prior, picked);
+  addDaisyPicks(unlit, 1);
+  await assert.rejects(setDoc(ref, unlit), denied);
+
+  garden.decor = [[1, 0, "lamp", 0]];
+  garden.picks.daisy += 2;
+  garden.flows.harvest += 400;
+  garden.flows.buy += 2500;
+  garden.cash += 400 - 2500;
+  await setDoc(ref, checkpoint(prior, garden));
+  prior = await read(ref);
+  assert.equal(prior.proof.lamps, 1);
+  garden.time += 7;
+  garden.active_seconds += 7;
+  garden.picks.daisy += 2;
+  garden.flows.harvest += 400;
+  garden.cash += 400;
+  await setDoc(ref, checkpoint(prior, garden));
+  prior = await read(ref);
+  console.log("Allowed a lamp purchase with a lit harvest of the ripe flower beside it, then another lit harvest.");
+
+  const unpaid = checkpoint(prior, JSON.parse(readGardenCheckpoint(prior)));
+  unpaid.proof.lamps = 2;
+  unpaid.wallet.stock.lamps = 2;
+  await assert.rejects(setDoc(ref, unpaid), denied);
+  const fractional = checkpoint(prior, JSON.parse(readGardenCheckpoint(prior)));
+  fractional.proof.lamps = 0.5;
+  await assert.rejects(setDoc(ref, fractional), denied);
+  const crowded = checkpoint(null, fixture());
+  crowded.proof.lamps = 169;
+  await assert.rejects(setDoc((await createPlayer(apps)).ref, crowded), denied);
+  console.log("Rejected lit payouts without a lamp, unpaid or fractional lamps and more lamps than free tiles.");
+}
+
+async function testBusiestCheckpoint(apps, checkpoint, readGardenCheckpoint) {
+  // Exercise the rule budget with the costliest checks an honest checkpoint reaches: changed
+  // stock, a new lamp and bridge, a sale, upgrades, lit harvests of every species (a tulip
+  // bought, picked and sold in between), idle income and the postponed path reward.
+  const { ref } = await createPlayer(apps);
+  const garden = fixture();
+  garden.goal_ready = true;
+  const families = ["daisy", "pansy", "sunflower"];
+  for (let x = -5; x <= 5; x++) {
+    for (const z of [2, 3]) {
+      garden.ground.push([x, z, "grass"]);
+      garden.pots.push([x, z, 1000, families[(x + z + 6) % 3]]);
+    }
+    garden.ground.push([x, 4, "grass"]);
+  }
+  garden.decor = [
+    [-4, 4, "lamp", 0],
+    [0, 4, "lamp", 0],
+    [5, 4, "bench", 0]
+  ];
+  await setDoc(ref, checkpoint(null, garden));
+  const prior = await read(ref);
+  garden.time += 30;
+  garden.away_windows++;
+  garden.decor = [
+    [-4, 4, "lamp", 0],
+    [0, 4, "lamp", 1],
+    [4, 4, "lamp", 0]
+  ];
+  garden.ground.push([6, 2, "bridge"]);
+  garden.upgrades = [
+    [-5, 2, 2],
+    [-5, 3, 2],
+    [-4, 3, 2]
+  ];
+  garden.flows.buy += 2500 + 600 + 2200;
+  garden.flows.upgrade += 400 + 600 + 2000;
+  garden.flows.sell += 300 + 1100;
+  Object.assign(garden.picks, { daisy: 20, pansy: 15, tulip: 1, sunflower: 12 });
+  garden.flows.harvest = 20 * 200 + 15 * 500 + 800 + 12 * 1400;
+  garden.flows.idle = 30 * (8 + 8 * 3 + 7 * 8);
+  garden.goal_claimed = true;
+  garden.flows.reward = 1000;
+  garden.cash += garden.flows.harvest + garden.flows.idle + garden.flows.reward + 1400 - 8300;
+  await setDoc(ref, checkpoint(prior, garden));
+  assert.equal(JSON.parse(readGardenCheckpoint(await read(ref))).cash, garden.cash);
+  console.log("Allowed the busiest honest checkpoint within the rule expression limit.");
+}
+
 async function testLegacyMigration(apps, checkpoint) {
   // Seed a pre-release fixture through the emulator's local administrator interface.
   const { uid, ref } = await createPlayer(apps);
@@ -237,9 +353,12 @@ async function main() {
   try {
     await testOwnerProgress(apps, checkpoint, readGardenCheckpoint);
     await testMixedHarvest(apps, checkpoint, readGardenCheckpoint);
+    await testBridge(apps, checkpoint, readGardenCheckpoint);
+    await testLamps(apps, checkpoint, readGardenCheckpoint);
+    await testBusiestCheckpoint(apps, checkpoint, readGardenCheckpoint);
     await testLegacyMigration(apps, checkpoint);
     console.log(
-      "Firestore emulator passed owner isolation, supported earnings and purchases, old-client denial, replay protection, controlled guest opening and exact legacy migration."
+      "Firestore emulator passed owner isolation, supported earnings and purchases, bridges, paid lamps and lit harvests, old-client denial, replay protection, controlled guest opening and exact legacy migration."
     );
   } finally {
     await Promise.all(apps.map(deleteApp));

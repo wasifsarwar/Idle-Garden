@@ -119,8 +119,13 @@ export function createGardenSync({records, cachePrefix, checkpointMs, apply, gue
     } finally {
       if (attempt === epoch) {
         syncing = false;
-        schedule();
-        render();
+        // Another device saved first. Apply the player's choice to that newer revision.
+        if (pending.choice !== undefined && conflict?.revision > pending.base) {
+          resolveConflict(pending.choice);
+        } else {
+          schedule();
+          render();
+        }
       }
     }
   }
@@ -200,7 +205,10 @@ export function createGardenSync({records, cachePrefix, checkpointMs, apply, gue
       const accepted = readGardenCheckpoint(conflict);
       const chosen = useCloud ? accepted : mergeWalletForLayout(conflict, cache.raw);
       const raw = apply(user.uid, chosen);
-      Object.assign(cache, {raw, rev: conflict.revision, dirty: raw !== accepted, pending: null});
+      const dirty = raw !== accepted;
+      // The checkpoint carries the choice, so it still applies if the cloud changes before the save lands.
+      const pending = dirty ? {op: crypto.randomUUID(), raw, base: conflict.revision, choice: useCloud} : null;
+      Object.assign(cache, {raw, rev: conflict.revision, dirty, pending});
       conflict = null;
       setNotice("");
       persist();

@@ -14,16 +14,20 @@ service cloud.firestore {
       }
       // The honest game recomputes this compact certificate from the entire saved layout
       // and wallet on load. The backend enforces independent upper bounds even if the
-      // client changes both copies. Slots are level-weighted, up to five per tile.
+      // client changes both copies. Slots are level-weighted, up to five per tile. A lamp
+      // takes a whole tile and lights at most four pots, so slots plus four lit pots per
+      // lamp stay within 845. Proofs saved before lamps existed omit the count. Below, an
+      // integer result proves that every operand is an integer, as any fraction makes a float.
       function capacity(p) {
         let u=p.units;
         let trees=p.rate-u[0]-3*u[1]-5*u[2]-8*u[3];
-        return u.size()==4 && u[0] is int && u[1] is int && u[2] is int && u[3] is int &&
-          u[0]>=0 && u[1]>=0 && u[2]>=0 && u[3]>=0 && u[0]+u[1]+u[2]+u[3]==p.slots &&
-          trees>=0 && trees<=338 && trees % 2==0 && p.slots is int && p.slots>=0 && p.slots<=845 &&
-          p.rate is int && p.rate>=0 && p.rate<=6760 &&
+        let lamps=p.get('lamps',0);
+        return u.size()==4 && u[0]>=0 && u[1]>=0 && u[2]>=0 && u[3]>=0 &&
+          u[0]+u[1]+u[2]+u[3]==p.slots && p.slots is int &&
+          trees is int && trees>=0 && trees<=338 && trees % 2==0 && p.rate<=6760 &&
+          lamps is int && lamps>=0 && p.slots+5*lamps<=845 &&
           p.assets is int && p.assets>=0 && p.assets<=6000000 &&
-          p.reserve is int && p.reserve>=0 && p.reserve<=14*p.slots;
+          p.reserve is int && p.reserve>=0 && p.reserve<=14*(p.slots+4*lamps);
       }
       function opened(p) {
         return capacity(p) && p.at is int && p.at>=0 && p.at<=32503680000 && p.at==p.origin &&
@@ -40,34 +44,40 @@ service cloud.firestore {
       function currency(o,n,e) {
         // These deltas, the stored prior funds and the production allowance authorize the
         // money movement. Cumulative display statistics are recomputed by the game.
-        return e.spend is int && e.spend>=0 && e.idle is int && e.idle>=0 &&
-          e.pay is int && e.pay>=0 && e.sell is int && e.sell>=0 &&
-          e.prize is int && e.prize>=0 && n.reward==o.reward+e.prize && n.reward<=1000 &&
+        let net=e.idle+e.pay+e.sell+e.prize-e.spend;
+        return net is int && e.spend>=0 && e.idle>=0 && e.pay>=0 && e.sell>=0 && e.prize>=0 &&
+          n.reward==o.reward+e.prize && n.reward<=1000 &&
           n.claimed is bool && (n.claimed==o.claimed ? e.prize==0 : !o.claimed) &&
-          n.cash==o.cash+e.idle+e.pay+e.sell+e.prize-e.spend &&
+          n.cash==o.cash+net &&
           n.assets+2*e.sell<=o.assets+e.spend &&
           (n.rate-o.rate)*100<=e.spend && (n.slots-o.slots)*400<=e.spend;
       }
       function clock(o,n,e) {
-        return n.origin==o.origin && n.started==o.started && e.dt is int && e.dt>=0 && n.at==o.at+e.dt &&
+        let slack=e.dt-e.active-11*e.away;
+        return n.origin==o.origin && n.started==o.started && e.dt>=0 && n.at==o.at+e.dt &&
           (n.at-n.origin-120)*1000<=request.time.toMillis()-n.started.toMillis() &&
-          e.active is int && e.active>=0 && n.active==o.active+e.active &&
-          e.away is int && e.away>=0 && n.away==o.away+e.away && e.active+11*e.away<=e.dt;
+          e.active>=0 && n.active==o.active+e.active &&
+          e.away>=0 && n.away==o.away+e.away && slack is int && slack>=0;
       }
-      function produced(o,n,e) {
-        let p=e.picks;
-        let due=p[0]*200+p[1]*500+p[2]*800+p[3]*1400;
-        let work=p[0]*3+p[1]*7+p[2]*10+p[3]*14;
-        let ability=low(845,high(o.slots,n.slots)+int(e.spend / 400));
+      function produced(o,n,e,lamps) {
+        let daisies=e.picks[0];
+        let pansies=e.picks[1];
+        let tulips=e.picks[2];
+        let sunflowers=e.picks[3];
+        let due=daisies*200+pansies*500+tulips*800+sunflowers*1400;
+        let work=daisies*3+pansies*7+tulips*10+sunflowers*14;
+        // Each lamp lights at most four pots, and a lit harvest yields one more weighted pick.
+        // Lamps bought since the last checkpoint are paid for, and every 400 spent already
+        // allows one more level or lit pot, so only the previous checkpoint's lamps count.
+        let ability=low(845,high(o.slots,n.slots)+4*lamps+int(e.spend / 400));
         let income=low(6760,high(o.rate,n.rate)+int(e.spend / 100));
-        return p[0] is int && p[1] is int && p[2] is int && p[3] is int &&
-          p[0]>=0 && p[1]>=0 && p[2]>=0 && p[3]>=0 &&
-          n.picks==[o.picks[0]+p[0],o.picks[1]+p[1],o.picks[2]+p[2],o.picks[3]+p[3]] &&
-          (p[0]==0 || o.units[0]+n.units[0]>0 || e.spend>=800) &&
-          (p[1]==0 || o.units[1]+n.units[1]>0 || e.spend>=1200) &&
-          (p[2]==0 || o.units[2]+n.units[2]>0 || e.spend>=2200) &&
-          (p[3]==0 || o.units[3]+n.units[3]>0 || e.spend>=4000) &&
-          e.pay<=due && (e.pay==due || o.cash+e.pay+e.sell+e.prize+e.idle>=9000000000000) &&
+        return work is int && daisies>=0 && pansies>=0 && tulips>=0 && sunflowers>=0 &&
+          n.picks==[o.picks[0]+daisies,o.picks[1]+pansies,o.picks[2]+tulips,o.picks[3]+sunflowers] &&
+          (daisies==0 || o.units[0]+n.units[0]>0 || e.spend>=800) &&
+          (pansies==0 || o.units[1]+n.units[1]>0 || e.spend>=1200) &&
+          (tulips==0 || o.units[2]+n.units[2]>0 || e.spend>=2200) &&
+          (sunflowers==0 || o.units[3]+n.units[3]>0 || e.spend>=4000) &&
+          e.pay<=due && (e.pay==due || n.cash+e.spend>=9000000000000) &&
           e.idle<=low(e.dt,e.active+28800*e.away)*income &&
           n.reserve+work<=o.reserve+low(4*o.reserve,int(e.spend / 20))+e.dt*ability;
       }
@@ -75,9 +85,12 @@ service cloud.firestore {
         let o=resource.data.proof;
         let n=d.proof;
         let e=d.delta;
-        return ((n.units==o.units && n.slots==o.slots && n.rate==o.rate && n.assets==o.assets &&
-          n.reserve is int && n.reserve>=0 && n.reserve<=14*n.slots) || capacity(n)) &&
-          currency(o,n,e) && clock(o,n,e) && produced(o,n,e);
+        let before=o.get('lamps',0);
+        let lamps=n.get('lamps',0);
+        // New lamps are paid for at the same checkpoint, like new slots and idle income.
+        return ((!n.diff(o).affectedKeys().hasAny(['assets','units','slots','rate','lamps']) &&
+          n.reserve is int && n.reserve>=0 && n.reserve<=14*(n.slots+4*lamps)) || capacity(n)) &&
+          (lamps-before)*2500<=e.spend && currency(o,n,e) && clock(o,n,e) && produced(o,n,e,before);
       }
       allow get, delete: if owns();
       allow create: if owns() && request.resource.data.revision==1 && header(request.resource.data) && validOpen(request.resource.data);

@@ -105,11 +105,25 @@ async function landscapeIsland(page, fixture) {
   await waitForGarden(page,s=>s.trees.length===0,"sell pine with quoted refund");
   await choose("ground","Ground","Land");
   let total=49;
-  for(const edge of ["-4_0","4_0","0_-4","0_4"]) {
+  for(const edge of ["-4_0","0_-4","0_4"]) {
     await tap(world["edge_"+edge]);
     total++;
     await waitForGarden(page,s=>s.ground.length===total,"expand beyond 7×7 at "+edge);
   }
+  const tile=(x,z,kind)=>s=>s.ground.some(([gx,gz,k])=>gx===x && gz===z && k===kind);
+  await choose("ground","Ground","Bridge");
+  await tap(world.bridge_first);
+  await waitForGarden(page,tile(4,0,"bridge"),"bridge from the end of the sidewalk");
+  await tap(world.bridge_next);
+  await waitForGarden(page,tile(5,0,"bridge"),"second bridge with the same selected tool");
+  await choose("ground","Ground","Land");
+  await tap(world.islet_land);
+  await waitForGarden(page,tile(6,0,"grass"),"islet land beyond the bridges");
+  await choose("mature_flowers","Flowers","Daisy");
+  await tap(world.islet_pot);
+  const islet=s=>s.pots.find(([x,z])=>x===6 && z===0);
+  const ripe=islet(await waitForGarden(page,islet,"daisy on the islet"))[2];
+  await waitForGarden(page,s=>islet(s)?.[2]>ripe,"gardener crosses the bridge to harvest the islet daisy",{timeoutMs:60000});
 }
 
 function verifyFlowerbeds(garden) {
@@ -146,7 +160,7 @@ async function runScenario(browser, name, fixture, url) {
     await page.close();
     const reopened = await context.newPage();
     await openGame(reopened, url);
-    const size = planting ? 49 : 53;
+    const size = planting ? 49 : 55;
     const saved = await waitForGarden(reopened, g => g.ground.length === size && g.finishes.length === 2, "reopened island");
     verifyFlowerbeds(saved);
     if (!planting) {
@@ -154,6 +168,10 @@ async function runScenario(browser, name, fixture, url) {
       assert.equal(saved.pronouns, "they/them");
       assert.ok(saved.ground.some(([x, y, kind]) => x === -1 && y === 2 && kind === "cottage"));
       assert.equal(saved.trees.length, 0);
+      for (const bridge of [4, 5]) {
+        assert.ok(saved.ground.some(([x, y, kind]) => x === bridge && y === 0 && kind === "bridge"), "Restored the bridge at " + bridge + ",0");
+      }
+      assert.ok(saved.pots.some(([x, y]) => x === 6 && y === 0), "Restored the islet daisy");
       await testPostcard(reopened, fixture);
     }
     console.log("Passed", name, "and preserved the island after reopening.");

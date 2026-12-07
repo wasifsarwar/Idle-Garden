@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {makeGardenCheckpoint} from "./economy.js";
+import {makeGardenCheckpoint, readGardenCheckpoint} from "./economy.js";
 import {createGardenSync} from "./garden-sync.js";
 
 const guest = JSON.stringify({cash: 1200, time: 1000, ground: [], pots: [], goal_claimed: false});
@@ -77,6 +77,37 @@ test("a retry uses the stored mutation and retains local edits made before ackno
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(requests, [pending]);
   assert.deepEqual(JSON.parse(values.get("save:a")), {rev: 2, raw: latest, dirty: true, pending: null});
+});
+
+test("a conflict choice still reaches the cloud after another device saves again", async t => {
+  let cloud = published;
+  const otherDevice = changes => {
+    const raw = JSON.stringify({...JSON.parse(cloud.snapshot), ...changes});
+    cloud = makeGardenCheckpoint(cloud, raw, crypto.randomUUID(), {seconds: 1000});
+  };
+  const {sync} = device(t, {
+    read: () => cloud,
+    commit(uid, pending) {
+      if (cloud.revision !== pending.base) return {conflict: cloud};
+      cloud = makeGardenCheckpoint(cloud, pending.raw, pending.op, {seconds: 1000});
+      return {rev: cloud.revision, raw: readGardenCheckpoint(cloud)};
+    }
+  });
+  await sync.activate({uid: "a"});
+  otherDevice({look: "feminine"});
+  sync.queue("a", JSON.stringify({...JSON.parse(published.snapshot), goal_ready: true}));
+  await sync.flush();
+  assert.equal(sync.state.conflict.revision, 2);
+
+  // The prompt was computed from revision 2 before this newer save.
+  otherDevice({time: 1010, active_seconds: 10});
+  sync.resolveConflict(false);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(sync.state.conflict, null);
+  assert.equal(sync.state.cache.rev, 4);
+  const saved = JSON.parse(cloud.snapshot);
+  assert.equal(saved.goal_ready, true);
+  assert.equal(saved.active_seconds, 10);
 });
 
 test("offline opening requires a cache for the same UID", async t => {
