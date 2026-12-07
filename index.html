@@ -3,7 +3,58 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta property="og:title" content="Sprout Idle Garden">
 <meta name="description" content="Grow flowers, plant pines, and build a little island garden. Your garden saves as you play.">
-<meta name="application-version" content="2.1.0">
+<meta name="application-version" content="2.2.0">
+<script id="garden-runtime-loader">// Inserted into the export's head. Only the Godot runtime uses this transport.
+(() => {
+  const prefix = "engine-fc74679e3b97f768";
+  const rawURL = "index.wasm";
+  let format;
+  for (const candidate of ["brotli", "gzip"]) {
+    try {
+      new DecompressionStream(candidate);
+      format = candidate;
+      break;
+    } catch { /* Try the next native decoder. */ }
+  }
+
+  async function load() {
+    if (format) {
+      const suffix = format === "brotli" ? "-br.bin" : "-gz.bin";
+      try {
+        const response = await fetch(prefix + suffix, {cache: "force-cache"});
+        if (response.ok && response.body) {
+          return new Response(response.body.pipeThrough(new DecompressionStream(format)), {
+            headers: {"Content-Type": "application/wasm"}
+          });
+        }
+      } catch { /* The raw runtime also works if the packed asset is unavailable. */ }
+    }
+    const response = await fetch(rawURL);
+    if (!response.ok) throw new Error("Could not download the game engine.");
+    return response;
+  }
+
+  let pending;
+  window.sproutLoadRuntime = () => {
+    if (!pending) pending = load().catch(error => {
+      pending = undefined;
+      throw error;
+    });
+    return pending;
+  };
+  // A return link or second tab may only finish a sign-in. The usual game startup
+  // retains its lock and requests the runtime itself if it actually opens a garden.
+  (async () => {
+    const query = new URLSearchParams(location.search);
+    if (["oobCode", "link", "deep_link_id"].some(key => query.has(key))) return;
+    if (navigator.locks?.query) {
+      const {held} = await navigator.locks.query();
+      if (held.some(lock => lock.name === "sprout-isle-active-v1")) return;
+    }
+    await window.sproutLoadRuntime();
+  })().catch(() => {}); // A speculative load must not prevent the normal startup retry.
+})();
+</script>
 <meta name="referrer" content="no-referrer"><meta name="theme-color" content="#afe4ec"><link rel="icon" href="index.icon.png"><meta name="application-name" content="Sprout Idle Garden"><title>Sprout Idle Garden</title>
 <style>
 *{box-sizing:border-box}html,body,canvas{width:100%;height:100%;margin:0;display:block}body{background:#afe4ec;color:#294737}canvas{outline:0;touch-action:none}#splash{position:fixed;inset:0;display:grid;place-content:center;text-align:center;background:#afe4ec;padding:2rem}h1{font:normal clamp(40px,8vw,70px) Georgia,serif;margin:0 0 14px}p{font:16px system-ui;margin:0}
@@ -15,6 +66,39 @@ dialog details{margin:12px 0}dialog summary{cursor:pointer;font-size:14px;color:
 </style></head><body>
 <canvas id="canvas" tabindex="0" aria-label="Sprout Idle Garden"></canvas>
 <div id="splash" role="status"><h1>Sprout Idle Garden</h1><p id="message">Opening your garden…</p></div>
+<dialog id="postcard-dialog" aria-labelledby="postcard-title" style="width:min(94vw,640px)">
+<h2 id="postcard-title">Your island postcard</h2>
+<img id="postcard-print" alt="Your framed island garden" style="display:block;width:100%;height:auto;max-height:56dvh;object-fit:contain">
+<p>On a phone, you can also touch and hold the image to save it.</p>
+<div class="actions" style="align-items:center;justify-content:space-between"><a id="postcard-download" style="background:#555981;color:white;padding:12px 16px;border-radius:10px;text-decoration:none">Download PNG</a><button type="button" id="postcard-close">Back to framing</button></div>
+</dialog>
+<script>
+(() => {
+  const dialog = document.getElementById("postcard-dialog");
+  const print = document.getElementById("postcard-print");
+  const download = document.getElementById("postcard-download");
+  let url;
+  const clear = () => {
+    print.removeAttribute("src");
+    download.removeAttribute("href");
+    if (url) URL.revokeObjectURL(url);
+    url = null;
+  };
+  dialog.addEventListener("close", () => { clear(); document.getElementById("canvas").focus(); });
+  document.getElementById("postcard-close").onclick = () => dialog.close();
+  window.SproutPostcard = {
+    preview(encoded,filename) {
+      clear();
+      const bytes = Uint8Array.from(atob(encoded),c => c.charCodeAt(0));
+      url = URL.createObjectURL(new Blob([bytes],{type:"image/png"}));
+      print.src = url;
+      download.href = url;
+      download.download = filename;
+      if (!dialog.open) dialog.showModal();
+    }
+  };
+})();
+</script>
 <dialog id="account-dialog" aria-labelledby="account-title">
 <h2 id="account-title">Your garden</h2>
 <p id="account-status" role="status" aria-live="polite">Saved on this device.</p>
@@ -40,13 +124,13 @@ dialog details{margin:12px 0}dialog summary{cursor:pointer;font-size:14px;color:
 <div class="actions" id="account-member" hidden><button id="account-sync">Sync now</button><button id="account-link-google">Link Google to this garden</button><button id="account-link-email">Enable email-link sign-in</button><button id="account-out">Sign out</button></div>
 <div class="foot"><button class="link" id="account-backup">Backup options</button><button id="account-close">Close</button></div>
 </dialog>
-<script src="accounts-fc451679a95ca2d9.js"></script>
-<script src="index.js"></script>
+<script src="accounts-84e44fb9936d8e74.js"></script>
+<script src="engine-dc39fd40cd457936.js"></script>
 <script>
 const canvas = document.querySelector("canvas");
 const splash = document.querySelector("#splash");
 const message = document.querySelector("#message");
-const config = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":true,"fileSizes":{"index.pck":90088,"index.wasm":39514754,"garden-023b45a1934b01d6.pck":90088},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4,"mainPack":"garden-023b45a1934b01d6.pck"};
+const config = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":true,"fileSizes":{"index.pck":120752,"index.wasm":39514754,"garden-1c06a1a87eb4cd7a.pck":120752},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4,"mainPack":"garden-1c06a1a87eb4cd7a.pck"};
 async function play() {
   const engine = new Engine(config);
   await engine.startGame({canvas, onProgress(loaded, total) {
