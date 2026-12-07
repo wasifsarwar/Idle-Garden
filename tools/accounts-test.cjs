@@ -239,7 +239,19 @@ async function verifyOfflineConflict(mobile, owner, ref) {
   await mobile.locator("#account-conflict").waitFor({timeout:90000});
   assert.equal(JSON.parse((await getDoc(ref)).data().snapshot).goal_ready,false);
   await mobile.locator("#account-local").click();
-  await until(async()=>JSON.parse((await getDoc(ref)).data().snapshot),g=>g.goal_ready,"explicit device layout synced");
+  try {
+    await until(async()=>JSON.parse((await getDoc(ref)).data().snapshot),g=>g.goal_ready,"explicit device layout synced");
+  } catch (error) {
+    const cloud = (await getDoc(ref)).data();
+    const state = {
+      notice: await mobile.locator("#account-status").innerText().catch(() => null),
+      conflictOpen: await mobile.locator("#account-conflict").isVisible().catch(() => null),
+      cloudRevision: cloud.revision,
+      cloudMutation: cloud.mutation,
+      device: await readGarden(mobile, uid).then(g => g && {goal_ready: g.goal_ready, time: g.time, cash: g.cash}).catch(() => null)
+    };
+    throw new Error("Keeping the device layout did not reach the cloud: " + JSON.stringify(state), {cause: error});
+  }
   console.log("Offline edits remained on the phone until the player resolved the cross-device conflict.");
 }
 
