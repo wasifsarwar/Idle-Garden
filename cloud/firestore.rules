@@ -59,8 +59,8 @@ service cloud.firestore {
           resource.data.snapshot.matches('^\\{"cash":'+string(d.wallet.cash)+',.*');
       }
       function budget(o,n,k,seconds,halfPrice,spend,elapsed) {
-        let growth=high(o.stock[k][1],n.stock[k][1])+int(spend/halfPrice);
-        let levels=int((n.flow.upgrade-o.flow.upgrade)/halfPrice);
+        let growth=high(o.stock[k][1],n.stock[k][1])+int(spend / halfPrice);
+        let levels=int((n.flow.upgrade-o.flow.upgrade) / halfPrice);
         let left=o.credit[k]+low(4*o.credit[k],levels*seconds)+elapsed*growth-(n.picks[k]-o.picks[k])*seconds;
         return n.picks[k]>=o.picks[k] && left>=0 && n.credit[k]==low(left,n.stock[k][1]*seconds);
       }
@@ -73,7 +73,7 @@ service cloud.firestore {
         let away=n.away-o.away;
         return payment<=earned && (payment==earned || o.cash+credited>=9000000000000) &&
           played>=0 && away>=0 && played+11*away<=elapsed &&
-          n.flow.idle-o.flow.idle<=low(elapsed,played+28800*away)*(high(rate(o.stock),rate(n.stock))+int(spend/100)) &&
+          n.flow.idle-o.flow.idle<=low(elapsed,played+28800*away)*(high(rate(o.stock),rate(n.stock))+int(spend / 100)) &&
           budget(o,n,'daisy',3,400,spend,elapsed) && budget(o,n,'pansy',7,600,spend,elapsed) &&
           budget(o,n,'tulip',10,1100,spend,elapsed) && budget(o,n,'sunflower',14,2000,spend,elapsed);
       }
@@ -81,7 +81,7 @@ service cloud.firestore {
         let spend=n.flow.buy-o.flow.buy+n.flow.upgrade-o.flow.upgrade;
         let elapsed=n.at-o.at;
         return n.started==o.started && n.origin==o.origin && n.get('legacyCash',-1)==o.get('legacyCash',-1)
-          && elapsed>=0 && n.at-n.origin <= int((request.time.toMillis()-n.started.toMillis())/1000)+120
+          && elapsed>=0 && n.at-n.origin <= int((request.time.toMillis()-n.started.toMillis()) / 1000)+120
           && n.flow.buy>=o.flow.buy && n.flow.upgrade>=o.flow.upgrade && n.flow.sell>=o.flow.sell
           && n.flow.harvest>=o.flow.harvest && n.flow.idle>=o.flow.idle && n.flow.reward>=o.flow.reward
           && n.cash==o.cash+net(n.flow)-net(o.flow)
