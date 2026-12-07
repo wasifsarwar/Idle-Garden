@@ -229,14 +229,16 @@ async function verifyOfflineConflict(mobile, owner, ref) {
   await dragPot(mobile,controls.world.starter,controls.world.bed);
   await until(()=>readGarden(mobile,uid),g=>g?.goal_ready,"offline pot move saved on-device");
   const {makeGardenCheckpoint}=await import("../cloud/economy.js");
-  await runTransaction(owner.db,async tx=>{
-    const old=(await tx.get(ref)).data(), snapshot=JSON.parse(old.snapshot);
-    snapshot.look="feminine";
+  const editAvatar=changes=>runTransaction(owner.db,async tx=>{
+    const old=(await tx.get(ref)).data(), snapshot={...JSON.parse(old.snapshot),...changes};
     tx.set(ref,makeGardenCheckpoint(old,JSON.stringify(snapshot),randomUUID(),serverTimestamp()));
   });
+  await editAvatar({look:"feminine"});
   await menu(mobile);
   await mobile.context().setOffline(false);
   await mobile.locator("#account-conflict").waitFor({timeout:90000});
+  // The other session saves again while the player reads the prompt, so the choice meets a newer revision.
+  await editAvatar({pronouns:"she/her"});
   assert.equal(JSON.parse((await getDoc(ref)).data().snapshot).goal_ready,false);
   await mobile.locator("#account-local").click();
   try {
@@ -252,7 +254,7 @@ async function verifyOfflineConflict(mobile, owner, ref) {
     };
     throw new Error("Keeping the device layout did not reach the cloud: " + JSON.stringify(state), {cause: error});
   }
-  console.log("Offline edits remained on the phone until the player resolved the cross-device conflict.");
+  console.log("Offline edits remained on the phone until the player resolved the cross-device conflict, and the choice survived a newer cloud save.");
 }
 
 async function playAccountSessions(browser, owner, other) {

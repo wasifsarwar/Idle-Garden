@@ -30,7 +30,7 @@ Sprout Idle Garden is a single-player isometric garden built with Godot. Pick a 
 
 The browser saves guests automatically. In **Save**, choose **Continue with Google** or **Email me a sign-in link** to play the same account garden on another device. Current password players can use the existing-account option and link Google from inside their garden. When opening an email link on a second device, enter the email that requested it. The free Firebase project can send five passwordless sign-in emails a day. [Firebase Authentication limits](https://firebase.google.com/docs/auth/limits)
 
-Account saves checkpoint automatically during play and retry after a lost connection. **Sync now** sends changes before switching devices. Competing edits prompt a choice. Signing out reopens that browser's guest garden. Guest backups can be restored locally.
+Account saves checkpoint automatically during play and retry after a lost connection. **Sync now** sends changes before switching devices. Competing edits prompt a choice, which still applies if another device saves first. Signing out reopens that browser's guest garden. Guest backups can be restored locally.
 
 V2.1 preserves the opening balance already held in an existing cloud garden. When a guest first opens a new cloud garden, up to $100 in guest coins and the island layout carry over. The full original guest garden stays on the device. Subsequent cloud saves check spending, earnings, the first-path reward and revisions. Each absence pays at most eight hours of passive income.
 
