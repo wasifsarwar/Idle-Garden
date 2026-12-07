@@ -24,6 +24,7 @@ var board := Node3D.new()
 var marks := Node3D.new()
 var plants := {}
 var lit_plants: Dictionary[Vector2i,bool] = {}
+var bloom_seconds: Dictionary[Vector2i,int] = {}
 var tile_nodes := {}
 var tile_styles := {}
 var item_nodes := {}
@@ -349,9 +350,11 @@ func rebuild() -> void:
 		if old_type!=garden.ground[cell]:
 			topology_changed=true
 		_refresh_cell(cell)
-	# Lamps and pots change only with board edits, so each frame reads this cache.
+	# Lamps, fountains and pots change only with board edits, so each frame reads these caches.
 	lit_plants.clear()
+	bloom_seconds.clear()
 	for cell:Vector2i in plants:
+		bloom_seconds[cell]=garden.bloom_time(cell)
 		if garden.lamp_lit(cell): lit_plants[cell]=true
 	gardeners.sync(garden, art, topology_changed)
 	var new_sightings:=butterfly_visitors.sync(garden)
@@ -414,7 +417,7 @@ func _process(delta:float) -> void:
 		_start_drag(last_pointer_pos)
 	for cell:Vector2i in plants:
 		var plant:Node3D=plants[cell]
-		var progress:=1.0-clampf((float(garden.pots[cell])-stamp)/garden.bloom_time(cell),0,1)
+		var progress:=1.0-clampf((float(garden.pots[cell])-stamp)/bloom_seconds[cell],0,1)
 		plant.scale=Vector3.ONE*(.19+.81*progress)*(LIT_BLOOM_SCALE if lit_plants.has(cell) else 1.0)
 		plant.rotation.z=.034*sin(elapsed*1.6+cell.x)
 	gardeners.advance(delta, elapsed, stamp)
