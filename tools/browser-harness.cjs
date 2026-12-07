@@ -95,12 +95,15 @@ function waitForGarden(page, accepts, label, {uid = "", timeoutMs = 30000, inter
   return until(() => readGarden(page, uid), garden => garden && accepts(garden), label, timeoutMs, intervalMs);
 }
 
+// Godot lays out a newly opened sheet on the next rendered frames. Wait for them instead
+// of a fixed delay so a follow-up tap cannot land first on a slow, software-rendered runner.
+async function tapAndRender(page, point) {
+  await page.touchscreen.tap(...point);
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+}
+
 function gardenControls(page, fixture) {
-  async function tap(point) {
-    await page.touchscreen.tap(...point);
-    // Godot lays out a newly opened sheet on the next rendered frames.
-    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
-  }
+  const tap = point => tapAndRender(page, point);
   async function button(screen, name) {
     const entries = fixture.screens[screen];
     assert.ok(entries, "Unknown fixture screen: " + screen);
@@ -132,4 +135,4 @@ async function dragPot(page, from, to, {cancel = false} = {}) {
   }
 }
 
-module.exports = {phone, openGame, waitForGame, until, readGarden, installGuestGarden, waitForGarden, gardenControls, dragPot};
+module.exports = {phone, openGame, waitForGame, until, readGarden, installGuestGarden, waitForGarden, tapAndRender, gardenControls, dragPot};
