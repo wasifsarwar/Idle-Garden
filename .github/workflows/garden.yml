@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
-    timeout-minutes: 20
+    timeout-minutes: 35
     runs-on: ubuntu-latest
     env:
       GODOT_VERSION: 4.7.2
@@ -37,28 +37,124 @@ jobs:
         run: |
           godot --headless --path game --import
           godot --headless --path game --script tests/test_garden.gd -- "$(mktemp -d)"
+          godot --headless --path game --script tests/test_expansion.gd
           mkdir -p web
           godot --headless --path game --export-release Web ../web/index.html
           test -s web/index.wasm && test -s web/index.pck
           python3 tools/prepare_web.py web
-      - name: Play the garden and verify account saves
-        env:
-          VERIFY_CLOUD: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[verify-cloud]') }}
+      - name: Bundle the account client
         run: |
-          npm install --prefix "$RUNNER_TEMP/garden-qa" --no-audit --no-fund playwright@1.57.0 firebase@11.10.0 esbuild@0.25.12
-          export NODE_PATH="$RUNNER_TEMP/garden-qa/node_modules"
-          node tools/build-accounts.cjs web
-          python3 -m http.server 8000 --bind 127.0.0.1 --directory web > "$RUNNER_TEMP/garden-http.log" 2>&1 &
-          server=$!
-          trap 'kill "$server"' EXIT
-          node tools/browser-test.cjs
-          if [[ "$VERIFY_CLOUD" == true ]]; then node tools/accounts-test.cjs; fi
+          npm install --prefix "$RUNNER_TEMP/garden-build" --no-audit --no-fund firebase@11.10.0 esbuild@0.25.12
+          NODE_PATH="$RUNNER_TEMP/garden-build/node_modules" node tools/build-accounts.cjs web
+      - name: Prepare matching mobile profiling boards
+        run: |
+          set -euo pipefail
+          mkdir -p profile "$RUNNER_TEMP/baseline-source"
+          reference=17f9337764009e92b513e1a8e726cc5172bf84863ee4902f774f5ea5194e1bcc
+          curl -fsSL --retry 3 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/tarball/$reference" | tar -xz --strip-components=1 -C "$RUNNER_TEMP/baseline-source"
+          godot --headless --path "$RUNNER_TEMP/baseline-source/game" --import
+          godot --headless --path "$RUNNER_TEMP/baseline-source/game" --script "$PWD/tools/profile-layout.gd" -- "$(mktemp -d)" "$PWD/profile/baseline.json"
+          godot --headless --path game --script "$PWD/tools/profile-layout.gd" -- "$(mktemp -d)" "$PWD/profile/candidate.json"
+          godot --headless --path game --script tests/mobile_fixture.gd -- "$(mktemp -d)" "$PWD/profile/controls.json"
+          cp tools/profile-mobile.cjs profile/
+          test -s profile/baseline.json && test -s profile/candidate.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mobile-tools
+          path: profile
       - uses: actions/upload-pages-artifact@v3
         with:
           path: web
+  playtest:
+    needs: build
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [garden, accounts]
+    steps:
+      - name: Get test sources
+        run: |
+          curl -fsSL --retry 3 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" | tar -xz --strip-components=1
+      - uses: actions/download-artifact@v4
+        with:
+          name: mobile-tools
+          path: profile
+      - uses: actions/download-artifact@v4
+        with:
+          name: github-pages
+          path: artifact
+      - uses: actions/setup-java@v4
+        if: matrix.suite == 'accounts'
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Test the exported game
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          set -euo pipefail
+          mkdir -p web
+          tar -xf artifact/artifact.tar -C web
+          export NODE_PATH="$RUNNER_TEMP/garden-qa/node_modules"
+          export GARDEN_MOBILE_FIXTURE="$PWD/profile/controls.json"
+          python3 -m http.server 8000 --bind 127.0.0.1 --directory web > "$RUNNER_TEMP/server.log" 2>&1 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          if [[ "$SUITE" == garden ]]; then
+            npm install --prefix "$RUNNER_TEMP/garden-qa" --no-audit --no-fund playwright@1.57.0
+            node tools/browser-test.cjs
+          else
+            npm install --prefix "$RUNNER_TEMP/garden-qa" --no-audit --no-fund playwright@1.57.0 firebase@11.10.0 firebase-tools@14.22.0
+            node --test cloud/economy.test.mjs
+            "$RUNNER_TEMP/garden-qa/node_modules/.bin/firebase" emulators:exec --project demo-sprout-garden --only auth,firestore 'node cloud/economy-rules-test.cjs && node tools/accounts-test.cjs "http://127.0.0.1:8000/?emulator=1"'
+          fi
+  profile:
+    needs: build
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - engine: chrome
+            os: ubuntu-latest
+          - engine: webkit
+            os: macos-15
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mobile-tools
+          path: profile
+      - uses: actions/download-artifact@v4
+        with:
+          name: github-pages
+          path: artifact
+      - name: Compare V2 and V2.1 on starter and populated islands
+        env:
+          ENGINE: ${{ matrix.engine }}
+        run: |
+          set -euo pipefail
+          mkdir -p served/baseline served/candidate
+          reference=517e0e3ec34eb5b19d516d118b35dbda0c78a00abea9aa436aa25b8de9177068
+          curl -fsSL --retry 3 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/tarball/$reference" | tar -xz --strip-components=1 -C served/baseline
+          tar -xf artifact/artifact.tar -C served/candidate
+          echo '<!doctype html><title>Garden test fixture</title>' > served/fixture.html
+          npm install --prefix "$RUNNER_TEMP/bench" --no-audit --no-fund playwright@1.57.0
+          export NODE_PATH="$RUNNER_TEMP/bench/node_modules"
+          if [[ "$ENGINE" == webkit ]]; then "$RUNNER_TEMP/bench/node_modules/.bin/playwright" install webkit; fi
+          python3 -m http.server 8280 --bind 127.0.0.1 --directory served > "$RUNNER_TEMP/http.log" 2>&1 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          node profile/profile-mobile.cjs "$ENGINE" profile http://127.0.0.1:8280
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mobile-timings-${{ matrix.engine }}
+          path: profile/profile-*.json
   publish:
     timeout-minutes: 20
-    needs: build
+    needs: [build, playtest, profile]
     runs-on: ubuntu-latest
     permissions:
       contents: write

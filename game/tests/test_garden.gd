@@ -142,7 +142,89 @@ func run() -> void:
 	game.save_directory=args[0]
 	root.add_child(game)
 	check(game.workers.size()==2 and game.garden.ground.get(grove_cell)=="cottage","reopen a garden with two workers")
+	await test_editor_regressions(args[0].path_join("controls"))
 	print("Garden checks: ",failures," failures")
 	root.remove_child(game)
 	game.free()
 	quit(1 if failures else 0)
+
+func touch(game:Island, at:Vector2, down:bool, cancelled:=false) -> void:
+	var input:=InputEventScreenTouch.new()
+	input.position=at
+	input.index=0
+	input.pressed=down
+	input.canceled=cancelled
+	game._unhandled_input(input)
+
+func drag(game:Island, at:Vector2) -> void:
+	var input:=InputEventScreenDrag.new()
+	input.position=at
+	input.index=0
+	game._unhandled_input(input)
+
+func test_editor_regressions(directory:String) -> void:
+	DirAccess.make_dir_recursive_absolute(directory)
+	root.size=Vector2i(420,760)
+	var game:=Island.new()
+	game.save_directory=directory
+	root.add_child(game)
+	await process_frame
+	var starter:=Garden.START_POT
+	var bed:=Vector2i(1,1)
+	game.garden.cents=20000
+	game.garden.pots[starter]=game.now()+50
+	# Muntaha observed a mid-step jump every time the world was edited.
+	for i in 3: game._process(.12)
+	var walker=game.workers[game.garden.home_cell]
+	var pose:Transform3D=walker.model.transform
+	var stride:float=walker.stride
+	check(stride>0 and stride<walker.duration,"fixture is mid-step")
+	var view:Node3D=game.tile_nodes[game.garden.home_cell]
+	game.select_tool("land")
+	game.interact(Vector2i(2,1))
+	game.interact(Vector2i(2,0))
+	check(game.mode=="land" and game.garden.ground.has(Vector2i(2,0)),"land remains active across consecutive valid taps")
+	var cents:=game.garden.cents
+	game.interact(Vector2i(2,0))
+	check(game.garden.cents==cents,"invalid repeated purchase does not charge")
+	check(is_same(walker,game.workers[game.garden.home_cell]) and walker.model.transform==pose and walker.stride==stride,"gardener retains exact mid-step transform and stride through edits")
+	check(is_same(view,game.tile_nodes[game.garden.home_cell]),"unrelated land purchases retain existing geometry")
+	game.select_tool("")
+	game._process(.12)
+	check(walker.model.transform!=pose,"gardener continues after editing")
+	var timer:int=game.garden.pots[starter]
+	var origin:=game.camera.unproject_position(Vector3(starter.x,.6,starter.y))
+	var destination:=game.camera.unproject_position(Vector3(bed.x,0,bed.y))
+	touch(game,origin,true)
+	game.down_ms-=600
+	game._process(.016)
+	var lift:Node3D=game.drag_lift
+	check(is_instance_valid(lift) and lift.position.y>0,"hold visibly lifts pot")
+	drag(game,destination)
+	check(is_instance_valid(lift) and Vector2(lift.position.x,lift.position.z).distance_to(Vector2(starter))>.4 and game.marker_valid,"lift follows touch and previews legal tile")
+	touch(game,destination,false,true)
+	check(game.garden.pots.get(starter)==timer and not game.dragging and game.mode=="","interrupted drag returns pot with bloom time")
+	touch(game,origin,true)
+	game.down_ms-=600
+	game._process(.016)
+	var blocked:=game.camera.unproject_position(Vector3(-1,0,0))
+	drag(game,blocked)
+	check(not game.marker_valid,"occupied sidewalk shows blocked landing")
+	touch(game,blocked,false)
+	check(game.garden.pots.get(starter)==timer and not game.dragging,"illegal drop restores original pot")
+	touch(game,origin,true)
+	game.down_ms-=600
+	game._process(.016)
+	drag(game,destination)
+	touch(game,destination,false)
+	check(game.garden.pots.get(bed)==timer and not game.garden.pots.has(starter),"held pot drops at selected location without losing growth")
+	# With two workers on the same short sidewalk and one ripe flower, one
+	# collection must update both the bloom and the wallet exactly once.
+	game.garden.ground[Vector2i(0,-1)]="cottage"
+	game.garden.pots[bed]=game.now()
+	game.rebuild()
+	var n:=game.garden.harvested
+	for i in 55: game._process(.15)
+	check(game.workers.size()==2 and game.garden.harvested==n+1,"two workers cannot collect the same bloom twice")
+	check(game.toast=="+$2","gardener popup contains the payout alone")
+	game.free()

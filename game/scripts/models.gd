@@ -2,6 +2,69 @@ extends RefCounted
 
 var palette := {}
 var shapes := {}
+var baked: Dictionary[String, ArrayMesh] = {}
+var colored := StandardMaterial3D.new()
+
+const GRASS_COLORS := {
+	"": ["88b394","94bda1","a0c4a9"],
+	"grass_rose": ["ce8e9d","d79aaa","e1a4ae"],
+	"grass_sage": ["869c6d","95a87e","a1b387"],
+	"grass_lavender": ["a28fb7","b19dc5","baabcb"]
+}
+const STONE_COLORS := {
+	"": ["dccdd8","d4c7d4","cbbccd"],
+	"path_brick": ["c68573","d09a87","b97566"],
+	"path_slate": ["8794a5","768799","95a5b3"]
+}
+
+func _init() -> void:
+	colored.vertex_color_use_as_albedo=true
+	colored.vertex_color_is_srgb=true
+	colored.roughness=1.0
+	colored.metallic_specular=0.0
+
+# Collapse static procedural parts into one colored surface. Each repeated
+# tile, planter, building, or avatar reuses the mesh for its appearance.
+func use_baked(root:Node3D, key:String) -> bool:
+	if not baked.has(key): return false
+	var model:=MeshInstance3D.new()
+	model.mesh=baked[key]
+	root.add_child(model)
+	return true
+
+func bake(root:Node3D, key:String) -> void:
+	var surface:=SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var offset:=0
+	var nodes:Array[Node3D]=[]
+	var transforms:Array[Transform3D]=[]
+	for child:Node3D in root.get_children():
+		nodes.append(child)
+		transforms.append(child.transform)
+	while not nodes.is_empty():
+		var node:Node3D=nodes.pop_back()
+		var transform:Transform3D=transforms.pop_back()
+		for child:Node3D in node.get_children():
+			nodes.append(child)
+			transforms.append(transform*child.transform)
+		if not node is MeshInstance3D: continue
+		var part:=node as MeshInstance3D
+		var material:=part.material_override as StandardMaterial3D
+		var arrays:=part.mesh.surface_get_arrays(0)
+		var vertices:PackedVector3Array=arrays[Mesh.ARRAY_VERTEX]
+		var normals:PackedVector3Array=arrays[Mesh.ARRAY_NORMAL]
+		var indices:PackedInt32Array=arrays[Mesh.ARRAY_INDEX]
+		var normal_basis:=transform.basis.inverse().transposed()
+		for i in vertices.size():
+			surface.set_color(material.albedo_color)
+			surface.set_normal((normal_basis*normals[i]).normalized())
+			surface.add_vertex(transform*vertices[i])
+		for index in indices: surface.add_index(offset+index)
+		offset+=vertices.size()
+	for child in root.get_children(): child.free()
+	surface.set_material(colored)
+	baked[key]=surface.commit()
+	use_baked(root,key)
 
 func mat(color: String) -> StandardMaterial3D:
 	if not palette.has(color):
@@ -52,16 +115,24 @@ func group(p: Node3D, at:=Vector3.ZERO) -> Node3D:
 	g.position=at
 	return g
 
-func tile(p: Node3D, cell: Vector2i, kind: String) -> void:
+func tile(p: Node3D, cell: Vector2i, kind: String, finish: String = "") -> Node3D:
 	var g:=group(p,Vector3(cell.x,0,cell.y))
 	var shade := box(g,Vector3(.12,-.374,.13),Vector3(.996,.006,.996),"74b5c3")
 	shade.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	shade.material_override=mat("74b5c3")
 	mat("74b5c3").shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
-	var noise_i := absi(cell.x*37+cell.y*17)
+	var noise_i := absi(cell.x*37+cell.y*17)%3
+	var key:="tile/%s/%s/%d" % [kind,finish,noise_i]
+	var top:=group(g)
+	if use_baked(top,key): return g
+	_build_tile(top,kind,finish,noise_i)
+	bake(top,key)
+	return g
+
+func _build_tile(g:Node3D,kind:String,finish:String,noise_i:int) -> void:
 	box(g,Vector3(0,-0.20,0),Vector3(0.997,0.28,0.997),["997d95","92768f","a1849c"][noise_i%3])
 	box(g,Vector3(0,-0.087,0),Vector3(1.0,0.095,1.0),"c2a9ba")
-	box(g,Vector3(0,-0.026,0),Vector3(1.0,0.057,1.0),["88b394","94bda1","a0c4a9"][noise_i%3])
+	box(g,Vector3(0,-0.026,0),Vector3(1.0,0.057,1.0),GRASS_COLORS.get(finish,GRASS_COLORS[""])[noise_i%3])
 	if kind=="path":
 		box(g,Vector3(0,0.009,0),Vector3(0.99,0.021,0.99),"a396ac")
 		for row in 4:
@@ -69,7 +140,7 @@ func tile(p: Node3D, cell: Vector2i, kind: String) -> void:
 			for i in range(edges.size()-1):
 				var lx: float=edges[i]
 				var rx: float=edges[i+1]
-				box(g,Vector3((lx+rx)/2,0.032,-0.366+row*0.243),Vector3(rx-lx-0.013,0.035,0.226),["dccdd8","d4c7d4","cbbccd"][(i+row+noise_i)%3])
+				box(g,Vector3((lx+rx)/2,0.032,-0.366+row*0.243),Vector3(rx-lx-0.013,0.035,0.226),STONE_COLORS.get(finish,STONE_COLORS[""])[(i+row+noise_i)%3])
 	elif kind=="grass":
 		for i in 3:
 			var x:float=[-0.37,0.32,0.36][i]
@@ -79,8 +150,10 @@ func tile(p: Node3D, cell: Vector2i, kind: String) -> void:
 			if i==0:
 				pebble(g,Vector3(x+0.02,0.019,z-0.08),Vector3(.059,.034,.048),"d6d8a5")
 
-func cottage(p: Node3D, cell:Vector2i, starter:bool) -> void:
+func cottage(p: Node3D, cell:Vector2i, starter:bool) -> Node3D:
 	var g:=group(p,Vector3(cell.x,0,cell.y))
+	var key:="starter_house" if starter else "cottage"
+	if use_baked(g,key): return g
 	box(g,Vector3(0,.08,0),Vector3(.90,.16,.90),"a99aad")
 	box(g,Vector3(0,.46,0),Vector3(.80,.64,.75),"d77476" if starter else "779eae")
 	for x: float in [-.385,.385]:
@@ -112,6 +185,9 @@ func cottage(p: Node3D, cell:Vector2i, starter:bool) -> void:
 		box(g,Vector3(-.464,.14,z),Vector3(.05,.24,.045),"ece1bc")
 	box(g,Vector3(-.464,.19,-.16),Vector3(.03,.04,.46),"e5d6af")
 
+	bake(g,key)
+	return g
+
 func window(g:Node3D,at:Vector3) -> void:
 	box(g,at,Vector3(.174,.22,.031),"faf0ce")
 	box(g,at+Vector3(0,0,.02),Vector3(.131,.165,.014),"668f8b")
@@ -119,19 +195,45 @@ func window(g:Node3D,at:Vector3) -> void:
 	box(g,at+Vector3(0,0,.033),Vector3(.138,.016,.012),"f9e4bd")
 	box(g,at+Vector3(0,-.118,.02),Vector3(.20,.034,.08),"9c7857")
 
-func planter(p:Node3D,cell:Vector2i, purple:bool) -> Node3D:
+func planter(p:Node3D,cell:Vector2i, species_value:Variant, level:=1) -> Node3D:
+	var species:String
+	if species_value is bool: species="pansy" if species_value else "daisy"
+	else: species=String(species_value)
 	var g:=group(p,Vector3(cell.x,0,cell.y))
-	round_shape(g,Vector3(0,.155,0),Vector3(.35,.29,.35),"be795c",1.34,12)
-	round_shape(g,Vector3(0,.296,0),Vector3(.49,.095,.49),"dd9a72",1.02,12)
-	round_shape(g,Vector3(0,.346,0),Vector3(.407,.016,.407),"69513f",1,12)
+	var bowl:=group(g)
+	var bowl_key:="planter_tall" if level>1 else "planter"
+	if not use_baked(bowl,bowl_key):
+		round_shape(bowl,Vector3(0,.155,0),Vector3(.35,.29,.35),"be795c",1.34,12)
+		round_shape(bowl,Vector3(0,.296,0),Vector3(.49,.095,.49),"dd9a72",1.02,12)
+		round_shape(bowl,Vector3(0,.346,0),Vector3(.407,.016,.407),"69513f",1,12)
+		if level>1: round_shape(bowl,Vector3(0,.20,0),Vector3(.423,.035,.423),"e0bb79",1.02,12)
+		bake(bowl,bowl_key)
 	var plant:=group(g,Vector3(0,.35,0))
+	var key:="flower/"+species
+	if use_baked(plant,key): return plant
 	round_shape(plant,Vector3(0,.17,0),Vector3(.042,.34,.042),"578554",.85,7)
 	for i in [-1,1]:
 		var leaf:=pebble(plant,Vector3(i*.075,.12+(i+1)*.02,0),Vector3(.17,.065,.09),"648e59")
 		leaf.rotation.z=i*.44
 	var blossom:=group(plant,Vector3(0,.34,0))
 	blossom.rotation.x=.42
-	if purple:
+	if species=="tulip":
+		for i in 6:
+			var angle:=i*TAU/6
+			var petal:=pebble(blossom,Vector3(sin(angle)*.072,.04,cos(angle)*.072),Vector3(.113,.17,.106),["e6746c","f58d7e","de706f"][i%3])
+			petal.rotation=Vector3(.27,angle,0)
+		round_shape(blossom,Vector3(0,.023,0),Vector3(.087,.11,.087),"f6bd79",.7,8)
+	elif species=="sunflower":
+		blossom.rotation.x=.94
+		for i in 13:
+			var angle:=i*TAU/13
+			var petal:=pebble(blossom,Vector3(sin(angle)*.126,0,cos(angle)*.126),Vector3(.071,.046,.16),["f1ab38","fac24e"][i%2])
+			petal.rotation.y=angle
+		round_shape(blossom,Vector3(0,.038,0),Vector3(.182,.064,.182),"795333",.86,12)
+		for i in 6:
+			var a:=TAU*i/6
+			pebble(blossom,Vector3(cos(a)*.05,.074,sin(a)*.05),Vector3(.023,.012,.023),"a47a43")
+	elif species=="pansy":
 		for i in 5:
 			var angle:=i*TAU/5
 			var petal:=pebble(blossom,Vector3(sin(angle)*.099,.018,cos(angle)*.099),Vector3(.18,.064,.18),["75559d","a080cb","c09fdf","c09fdf","a080cb"][i])
@@ -144,29 +246,65 @@ func planter(p:Node3D,cell:Vector2i, purple:bool) -> Node3D:
 			var petal:=pebble(blossom,Vector3(sin(angle)*.107,.014,cos(angle)*.107),Vector3(.095,.055,.163),"fff4d9")
 			petal.rotation.y=angle
 		round_shape(blossom,Vector3(0,.041,0),Vector3(.143,.062,.143),"efb746",1,12)
+	bake(plant,key)
 	return plant
 
-func pine(p:Node3D, cell:Vector2i) -> void:
+func pine(p:Node3D, cell:Vector2i) -> Node3D:
 	var g:=group(p,Vector3(cell.x,0,cell.y))
 	g.rotation.y=(cell.x*7+cell.y*3)*.19
+	if use_baked(g,"pine"): return g
 	round_shape(g,Vector3(0,.17,0),Vector3(.14,.34,.14),"826956",.78,7)
 	round_shape(g,Vector3(0,.47,0),Vector3(.77,.62,.77),"397e70",0,7)
 	round_shape(g,Vector3(0,.73,0),Vector3(.60,.54,.60),"4a9380",0,7)
 	round_shape(g,Vector3(0,.94,0),Vector3(.41,.47,.41),"65a78d",0,7)
 
-func gardener(p:Node3D, starter:bool) -> Node3D:
+	bake(g,"pine")
+	return g
+
+func gardener(p:Node3D, starter:bool, appearance: String = "neutral") -> Node3D:
 	var g:=group(p)
+	var key:="worker/%s/%s" % [starter,appearance]
+	if use_baked(g,key): return g
 	for x: float in [-.068,.068]:
 		box(g,Vector3(x,.073,.018),Vector3(.085,.14,.109),"785744")
-	round_shape(g,Vector3(0,.23,0),Vector3(.24,.22,.18),"708b70" if starter else "8d76ac",.83,8)
+	var coat:="708b70" if starter else "8d76ac"
+	if appearance=="feminine": coat="98607e" if starter else "a178aa"
+	elif appearance=="masculine": coat="547f95" if starter else "74779e"
+	round_shape(g,Vector3(0,.23,0),Vector3(.24,.22,.18),coat,.83,8)
 	box(g,Vector3(0,.23,.093),Vector3(.14,.16,.021),"c58e58")
 	for x: float in [-.143,.143]:
 		var arm:=pebble(g,Vector3(x,.251,0),Vector3(.075,.16,.08),"c28f6a")
 		arm.rotation.z=x*2
 	pebble(g,Vector3(0,.426,0),Vector3(.21,.22,.19),"bd8866")
+	if appearance=="feminine":
+		for x:float in [-.09,.09]:
+			pebble(g,Vector3(x,.39,-.052),Vector3(.085,.166,.094),"65473d")
+		pebble(g,Vector3(0,.341,-.119),Vector3(.10,.145,.09),"705043")
+	elif appearance=="masculine":
+		pebble(g,Vector3(0,.364,.078),Vector3(.131,.058,.057),"785548")
+	else:
+		round_shape(g,Vector3(0,.49,-.006),Vector3(.225,.06,.195),"795f49",.93,8)
 	round_shape(g,Vector3(0,.509,0),Vector3(.356,.037,.32),"dab276",.96,12)
 	round_shape(g,Vector3(0,.547,0),Vector3(.203,.086,.195),"e1bd82",.85,12)
 	round_shape(g,Vector3(0,.52,0),Vector3(.207,.027,.199),"997459",1,12)
+	if appearance=="feminine":
+		pebble(g,Vector3(.12,.535,.072),Vector3(.066,.043,.059),"eab7bd")
+	bake(g,key)
+	return g
+
+func drop_marker(p:Node3D, cell:Vector2i, valid:bool) -> Node3D:
+	var g:=group(p,Vector3(cell.x,.061,cell.y))
+	var key:="drop_open" if valid else "drop_blocked"
+	if use_baked(g,key): return g
+	var ink:="56aa91" if valid else "c36666"
+	for side:float in [-.42,.42]:
+		box(g,Vector3(side,0,0),Vector3(.045,.016,.88),ink)
+		box(g,Vector3(0,0,side),Vector3(.88,.016,.045),ink)
+	if not valid:
+		for angle:float in [-PI/4,PI/4]:
+			var bar:=box(g,Vector3.ZERO,Vector3(.045,.022,.52),ink)
+			bar.rotation.y=angle
+	bake(g,key)
 	return g
 
 func scenery(p:Node3D) -> void:

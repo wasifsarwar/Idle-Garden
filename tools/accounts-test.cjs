@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const {randomUUID} = require("node:crypto");
 const {chromium} = require("playwright");
 const {initializeApp, deleteApp} = require("firebase/app");
-const {getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, deleteUser, connectAuthEmulator} = require("firebase/auth");
+const {getAuth, createUserWithEmailAndPassword, deleteUser, connectAuthEmulator} = require("firebase/auth");
 const {getFirestore, connectFirestoreEmulator, doc, getDoc, deleteDoc, setDoc, serverTimestamp, runTransaction} = require("firebase/firestore/lite");
 const production = require("../cloud/firebase-config.json");
 const url = new URL(process.argv[2] || "http://127.0.0.1:8000");
@@ -63,97 +63,233 @@ async function device(browser) {
   return {ctx,page};
 }
 async function menu(page) {
-  await page.touchscreen.tap(377,87);
+  await page.touchscreen.tap(381,94);
   await page.locator("#account-dialog[open]").waitFor({timeout:12000});
 }
-async function submit(page,account,action) {
-  await page.getByLabel("Email",{exact:true}).fill(account.email);
-  await page.getByLabel("Password",{exact:true}).fill(account.password);
-  await page.getByRole("button",{name:action,exact:true}).click();
-  try {await page.locator("#account-member").waitFor({timeout:25000});}
-  catch(e){throw new Error(action+" failed. "+await page.locator("#account-status").innerText());}
+async function legacyLogin(page,account) {
+  await page.locator("#account-legacy summary").click();
+  await page.getByLabel("Account email",{exact:true}).fill(account.email);
+  await page.getByLabel("Current password",{exact:true}).fill(account.password);
+  await page.getByRole("button",{name:"Open my existing garden"}).click();
+  await page.locator("#account-member").waitFor({timeout:25000});
+}
+async function googleLogin(page,account,link=false) {
+  const wait=page.waitForEvent("popup");
+  await page.locator(link?"#account-link-google":"#account-google").click();
+  const popup=await wait;
+  if (!emulator) {
+    await popup.waitForURL(/^https:\/\/accounts\.google\.com\//,{timeout:30000,waitUntil:"commit"});
+    await popup.close();
+    return;
+  }
+  await popup.locator("#add-account-button").waitFor();
+  const existing=popup.locator(".js-reuse-account").filter({hasText:account.email});
+  if(await existing.count()) await existing.first().click();
+  else {
+    await popup.locator("#add-account-button").click();
+    await popup.locator("#email-input").fill(account.email);
+    await popup.locator("#display-name-input").fill("Garden tester");
+    await popup.locator("#sign-in").click();
+  }
+  await page.locator("#account-member").waitFor({timeout:25000});
+  await page.locator("#account-link-google").waitFor({state:"hidden",timeout:15000});
+}
+const emulatorMail="http://127.0.0.1:9099/emulator/v1/projects/demo-sprout-garden/oobCodes";
+async function askForEmailLink(page,owner) {
+  assert(emulator,"QA only requests actual sign-in mail in the local emulator");
+  const inbox=async()=>(await (await fetch(emulatorMail)).json()).oobCodes || [];
+  const before=new Set((await inbox()).map(code=>code.oobCode));
+  await page.getByLabel("Email",{exact:true}).fill(owner.email);
+  await page.locator("#account-send").click();
+  const result=await until(inbox,rows=>rows.some(m=>m.email===owner.email && !before.has(m.oobCode)),"emulated sign-in email");
+  return result.find(m=>m.email===owner.email && !before.has(m.oobCode)).oobLink;
+}
+async function harvest(page,uid,minimum) {
+  // The starter flower ripens after three seconds initially, then every seven.
+  await until(()=>disk(page,uid),g=>g && Math.floor(Date.now()/1000)>=g.pots[0][2],"starter flower is ripe");
+  await page.touchscreen.tap(231,452);
+  return until(()=>disk(page,uid),g=>g?.harvests>=minimum,"ripe starter flower harvest");
+}
+async function matureProviderMigration(browser,account) {
+  assert(emulator,"Legacy fixture seeding is restricted to the local emulator");
+  const fixture=require("./mobile-fixture.cjs").mobileFixture();
+  const uid=account.auth.currentUser.uid, ref=doc(account.db,"gardens",uid);
+  const stamp=Math.floor(Date.now()/1000);
+  const legacy={cash:fixture.legacy.cash,...fixture.legacy,time:stamp};
+  legacy.pots=legacy.pots.map(([x,y,,kind])=>[x,y,stamp+3600,kind]);
+  const endpoint="http://127.0.0.1:8080/v1/projects/demo-sprout-garden/databases/(default)/documents/gardens/"+uid;
+  const seeded=await fetch(endpoint,{method:"PATCH",headers:{Authorization:"Bearer owner","content-type":"application/json"},
+    body:JSON.stringify({fields:{revision:{integerValue:"8"},snapshot:{stringValue:JSON.stringify(legacy)},
+      mutation:{stringValue:randomUUID()},updatedAt:{timestampValue:new Date().toISOString()}}})});
+  assert.equal(seeded.status,200,"Seed pre-wallet v2 garden in local Firestore emulator");
+  const deviceA=await device(browser), page=deviceA.page;
+  const tap=async point=>{
+    await page.touchscreen.tap(...point);
+    await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+  };
+  const button=async(screen,label)=>{
+    const list=fixture.screens[screen];
+    const name=Object.keys(list).find(k=>k===label || k.startsWith(label+" "));
+    assert(name,"Missing fixture button "+label); await tap(list[name]);
+  };
+  const choose=async(screen,category,option)=>{await button("opening",category);await button(screen,option);};
+  await menu(page);
+  await legacyLogin(page,account);
+  const migrated=await until(async()=>(await getDoc(ref)).data(),d=>d.wallet && d.wallet.legacyCash===legacy.cash,"migrating verified $300 cloud balance");
+  assert(migrated.wallet.cash>10000);
+  await googleLogin(page,account,true);
+  await page.locator("#account-close").click();
+  await choose("edit","Edit","Move");
+  await tap(fixture.world.mature_home);
+  await tap(fixture.world.mature_empty);
+  await until(()=>disk(page,uid),g=>g?.ground.some(([x,y,k])=>x===1 && y===2 && k==="home"),"moving the original house");
+  await choose("edit","Edit","Inspect");
+  await tap(fixture.world.mature_pansy);
+  await sleep(1150);
+  await button("inspection","Upgrade");
+  await until(()=>disk(page,uid),g=>g?.upgrades.some(([x,y,l])=>x===0 && y===-2 && l===2),"migrated pansy upgraded");
+  await button("upgraded","Close");
+  await choose("ground","Ground","Grass colors");
+  await button("colors","Rose grass");
+  await tap(fixture.world.mature_under_pansy);
+  await tap(fixture.world.mature_under_pansy);
+  await until(()=>disk(page,uid),g=>g?.finishes.some(([x,y,t])=>x===0 && y===-2 && t==="grass_rose"),"migrated pansy tile repainted");
+  await choose("ground","Ground","Land");
+  await tap(fixture.world["edge_-4_0"]);
+  const complete=g=>g?.cash>10000 && g?.ground?.length===50 && g.ground.some(([x,y,t])=>x===1 && y===2 && t==="home")
+    && g.ground.some(([x,y])=>x===-4 && y===0) && g.finishes.some(([x,y,t])=>x===0 && y===-2 && t==="grass_rose")
+    && g.upgrades.some(([x,y,l])=>x===0 && y===-2 && l===2);
+  const checkpoint=await until(async()=>JSON.parse((await getDoc(ref)).data().snapshot),complete,"expanded and decorated account synced");
+  await deviceA.ctx.close();
+  async function restored(page) {
+    const data=await until(()=>disk(page,uid),complete,"restoring the same mature layout and high balance");
+    for(const key of ["ground","finishes","upgrades","trees"]) assert.deepEqual(data[key],checkpoint[key]);
+    assert.deepEqual(data.pots.map(([x,y,,kind])=>[x,y,kind]),checkpoint.pots.map(([x,y,,kind])=>[x,y,kind]));
+  }
+  const googleDevice=await device(browser); await menu(googleDevice.page);
+  await googleLogin(googleDevice.page,account); await restored(googleDevice.page);
+  await googleDevice.page.locator("#account-out").click();
+  await googleDevice.page.locator("#account-form").waitFor();
+  const link=await askForEmailLink(googleDevice.page,account); await googleDevice.ctx.close();
+  const mailDevice=await browser.newContext({viewport:{width:420,height:760},hasTouch:true});
+  const mailTab=await mailDevice.newPage(); await mailTab.goto(link);
+  await mailTab.locator("#account-confirm-email").fill(account.email);
+  await mailTab.locator("#account-confirm button").click();
+  await mailTab.locator("#splash").waitFor({state:"hidden",timeout:90000});
+  await restored(mailTab);
+  await mailDevice.close();
+  console.log("Mature V2 cloud island and $300 opening migrated. Both providers restored its moved house, upgraded pansy, painted lawn, expanded shore and uncapped legacy balance.");
 }
 async function main() {
   const browser=await chromium.launch({channel:"chrome",args:["--enable-unsafe-swiftshader"]});
   const owner=fixture(),other=fixture();
-  let attemptedCreate=false;
   try {
-    const first=await device(browser);
-    await sleep(3600);
-    await first.page.touchscreen.tap(231,452);
-    await until(()=>disk(first.page),g=>g?.harvests===1,"guest harvest");
-    await menu(first.page);
-    attemptedCreate=true;
-    await submit(first.page,owner,"Create account");
-    const {user}=await signInWithEmailAndPassword(owner.auth,owner.email,owner.password);
+    const {user}=await createUserWithEmailAndPassword(owner.auth,owner.email,owner.password);
     const ref=doc(owner.db,"gardens",user.uid);
+    const first=await device(browser);
+    await harvest(first.page,"",1);
+    await menu(first.page);
+    await legacyLogin(first.page,owner);
     const checkpoint=await until(async()=>(await getDoc(ref)).data(),d=>d && JSON.parse(d.snapshot).harvests===1,"first automatic Firestore checkpoint");
     assert.equal(checkpoint.revision,1);
-    console.log("The guest harvest was automatically saved to its new account.");
-    // A second authenticated player can read their own path, while the first player's document stays private.
+    assert.equal((await until(()=>disk(first.page,user.uid),g=>g?.harvests===1,"first account garden")).harvests,1);
+    console.log("The new account opened with its guest layout and saved it in Firestore.");
     const stranger=(await createUserWithEmailAndPassword(other.auth,other.email,other.password)).user;
     assert.equal((await getDoc(doc(other.db,"gardens",stranger.uid))).exists(),false);
     const foreign=doc(other.db,"gardens",user.uid);
     await assert.rejects(getDoc(foreign),e=>e.code==="permission-denied");
     await assert.rejects(setDoc(foreign,{...checkpoint,revision:checkpoint.revision+1,mutation:randomUUID(),updatedAt:serverTimestamp()}),e=>e.code==="permission-denied");
-    console.log("Firebase rejected cross-account reads and writes.");
+    if(emulator) {
+      await googleLogin(first.page,owner,true);
+      await user.reload();
+      assert(user.providerData.some(p=>p.providerId==="google.com"));
+    }
     await first.ctx.close();
     const second=await device(browser);
     assert.equal((await disk(second.page)).harvests,0);
     await menu(second.page);
-    await submit(second.page,owner,"Sign in");
-    await until(()=>disk(second.page,user.uid),g=>g?.harvests===1,"restored garden on second device");
+    // A real provider launches on production. The emulator exercises selection/consent with an independent profile.
+    await googleLogin(second.page,owner);
+    if(!emulator) await legacyLogin(second.page,owner);
+    await until(()=>disk(second.page,user.uid),g=>g?.harvests===1,"same UID garden on a second device");
     await second.page.locator("#account-close").click();
-    await second.page.touchscreen.tap(60,723);
-    await second.page.touchscreen.tap(231,452);
-    await second.page.touchscreen.tap(220,419);
-    await until(()=>disk(second.page,user.uid),g=>g?.goal_ready,"new move on second device");
-    // No manual sync. Wait through the real one-minute checkpoint on the hosted game.
-    await until(async()=>(await getDoc(ref)).data(),d=>d && JSON.parse(d.snapshot).goal_ready,"automatic save after a move",90000);
+    await harvest(second.page,user.uid,2);
+    await until(async()=>(await getDoc(ref)).data(),d=>d && JSON.parse(d.snapshot).harvests>=2,"automatic account checkpoint",95000);
+    await second.page.reload();
+    await second.page.locator("#splash").waitFor({state:"hidden",timeout:90000});
     await menu(second.page);
+    await second.page.locator("#account-member").waitFor();
+    await until(()=>second.page.locator("#account-status").innerText(),s=>s.includes(owner.email) && !/Opening|Connecting/.test(s),"persistent session");
     await second.page.locator("#account-out").click();
-    await second.page.locator("#account-form").waitFor({timeout:15000});
-    await until(()=>disk(second.page),g=>g && g.harvests===0 && !g.goal_ready,"original guest on sign-out");
-    // Reopen the app in a third fresh profile and verify the changed layout inside the running game.
-    const third=await device(browser);
-    await menu(third.page);
-    await submit(third.page,owner,"Sign in");
-    await until(()=>disk(third.page,user.uid),g=>g?.goal_ready && g.harvests>=1,"updated layout on a fresh device");
-    console.log("Passed real account sign-in, automatic checkpoint, cross-device restore and guest isolation.");
-    await third.page.reload();
-    await third.page.locator("#splash").waitFor({state:"hidden",timeout:90000});
-    await menu(third.page);
-    await third.page.locator("#account-member").waitFor();
-    await until(()=>third.page.locator("#account-status").innerText(),s=>s.includes(owner.email) && !/Opening|Connecting/.test(s),"remembered account after reload");
-    await third.page.locator("#account-close").click();
-    await third.ctx.setOffline(true);
-    await third.page.touchscreen.tap(344,669);
-    await until(()=>disk(third.page,user.uid),g=>g?.goal_claimed,"offline reward saved to the device");
-    // A separate signed-in session commits progress during the outage.
-    await runTransaction(owner.db,async tx=>{
-      const old=(await tx.get(ref)).data(), garden=JSON.parse(old.snapshot);
-      assert.equal(garden.goal_claimed,false);
-      garden.cash+=500;
-      tx.set(ref,{snapshot:JSON.stringify(garden),revision:old.revision+1,mutation:randomUUID(),updatedAt:serverTimestamp()});
-    });
-    await menu(third.page);
-    await third.ctx.setOffline(false);
-    await third.page.locator("#account-conflict").waitFor({timeout:90000});
-    assert.equal(JSON.parse((await getDoc(ref)).data().snapshot).goal_claimed,false);
-    await third.page.locator("#account-local").click();
-    await until(async()=>JSON.parse((await getDoc(ref)).data().snapshot),g=>g.goal_claimed,"explicitly chosen offline garden syncs");
-    console.log("Offline progress survived reconnect. The other device's save was only replaced after an explicit choice.");
+    await second.page.locator("#account-form").waitFor();
+    await until(()=>disk(second.page),g=>g && g.harvests===0,"original guest after sign-out");
+    if(emulator) {
+      const link=await askForEmailLink(second.page,owner);
+      // Open the actual emulator action handler. The original tab still holds the single-tab game lock.
+      const callback=await second.ctx.newPage();
+      await callback.goto(link);
+      await callback.getByText("Signed in. Return to the tab",{exact:false}).waitFor({timeout:25000});
+      await second.page.locator("#account-member").waitFor({timeout:18000});
+      assert((await disk(second.page,user.uid)).harvests>=2);
+      await callback.close();
+      const fresh=await browser.newContext();
+      const replay=await fresh.newPage();
+      await replay.goto(link);
+      await replay.locator("#account-confirm-email").fill(owner.email);
+      await replay.locator("#account-confirm button").click();
+      await until(()=>replay.locator("#account-status").innerText(),s=>s.includes("expired"),"reused link rejected");
+      await fresh.close();
+      const requestor=await device(browser);
+      await menu(requestor.page);
+      const otherLink=await askForEmailLink(requestor.page,owner);
+      await requestor.ctx.close();
+      const freshDevice=await browser.newContext({viewport:{width:420,height:760},hasTouch:true});
+      const mobile=await freshDevice.newPage();
+      await mobile.goto(otherLink);
+      await mobile.locator("#account-confirm-email").fill(owner.email);
+      await mobile.locator("#account-confirm button").click();
+      await mobile.locator("#splash").waitFor({state:"hidden",timeout:90000});
+      await until(()=>disk(mobile,user.uid),g=>g?.harvests>=2,"email link restored same UID on a new device");
+      console.log("Google and email-link sign-in opened the original account, across devices and a second tab; replay was rejected.");
+      await second.ctx.close();
+      // One phone moves an object offline while a signed-in session edits its own avatar.
+      await freshDevice.setOffline(true);
+      await mobile.mouse.move(231,452);
+      await mobile.mouse.down();
+      await sleep(650);
+      await mobile.mouse.move(220,419,{steps:8});
+      await mobile.mouse.up();
+      await until(()=>disk(mobile,user.uid),g=>g?.goal_ready,"offline pot move saved on-device");
+      const {makeGardenCheckpoint}=await import("../cloud/economy.js");
+      await runTransaction(owner.db,async tx=>{
+        const old=(await tx.get(ref)).data(), snapshot=JSON.parse(old.snapshot);
+        snapshot.look="feminine";
+        tx.set(ref,makeGardenCheckpoint(old,JSON.stringify(snapshot),randomUUID(),serverTimestamp()));
+      });
+      await menu(mobile);
+      await freshDevice.setOffline(false);
+      await mobile.locator("#account-conflict").waitFor({timeout:90000});
+      assert.equal(JSON.parse((await getDoc(ref)).data().snapshot).goal_ready,false);
+      await mobile.locator("#account-local").click();
+      await until(async()=>JSON.parse((await getDoc(ref)).data().snapshot),g=>g.goal_ready,"explicit device layout synced");
+      console.log("Offline edits remained on the phone until the player resolved the cross-device conflict.");
+      await freshDevice.close();
+      await matureProviderMigration(browser,other);
+    } else {
+      const third=await device(browser);
+      await menu(third.page);
+      await legacyLogin(third.page,owner);
+      await until(()=>disk(third.page,user.uid),g=>g?.harvests>=2,"fresh production browser restored automatic save");
+      console.log("Hosted Google provider opened, and the legacy migration flow restored the saved account on a fresh browser.");
+    }
+    console.log("Private saves, guest isolation, persistent sessions and cross-device automatic persistence passed.");
   } finally {
     await browser.close();
-    if(attemptedCreate && !owner.auth.currentUser) {
-      try {await signInWithEmailAndPassword(owner.auth,owner.email,owner.password);}
-      catch(e) {if(!["auth/invalid-credential","auth/user-not-found","auth/operation-not-allowed","auth/configuration-not-found"].includes(e.code)) throw e;}
-    }
     for(const item of [owner,other]) {
       const user=item.auth.currentUser;
       try {
         if(user) {
-          if(item===owner) await deleteDoc(doc(item.db,"gardens",user.uid));
+          if(item===owner || emulator) await deleteDoc(doc(item.db,"gardens",user.uid));
           await deleteUser(user);
         }
       } finally {await deleteApp(item.app);}

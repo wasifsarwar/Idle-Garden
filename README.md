@@ -1,24 +1,34 @@
 # Sprout Idle Garden
 
-Sprout Idle Garden is a single-player isometric flower garden built in Godot 4.7.2. Pick the first daisy, move its pot beside the cottage path, and let the gardener take the next harvest. The first path reward buys a land tile and a second pot.
+[Play Sprout Idle Garden on GitHub Pages](https://wasifsarwar.github.io/Idle-Garden/)
 
-## Play
+Sprout Idle Garden is a single-player isometric garden built with Godot. Pick a ripe daisy, move its pot beside a sidewalk, and claim the first $10 reward. Your gardener walks along the sidewalks to the closest reachable bloom. Tap to harvest one flower or swipe to collect several.
 
-[Open Sprout Idle Garden on GitHub Pages](https://wasifsarwar.github.io/Idle-Garden/)
+## Redecorating your island in v2.1
 
-Tap a ripe flower to collect $2. Long-press a pot to move it, or choose **Move**, tap the pot, then tap a marked grass tile. The gardener follows paving connected to the cottage and harvests neighboring blooms. **Land**, **Path**, and **Daisy** show legal placements and prices. Once you claim the path reward and own two pots, a $12 pansy unlocks. Daisies bloom every seven seconds, pay $2 per harvest and earn one cent per second. Pansies bloom every eleven seconds, pay $5 and earn three cents per second. Passive income begins after your first harvest. Swipe across multiple ripe pots or tap an individual flower. Growing your first pansy unlocks an $18 pine that occupies one empty grass tile and adds two cents per second to the garden. These timings and prices are prototype settings.
+- Open **Ground → Land**, then tap adjoining water tiles. Land stays selected until you tap **Done** or pick another tool. Expand in any direction within a 13×13 island.
+- Long-press a pot and drag it to another grass tile. Dropping it somewhere invalid puts it back. You can also use **Edit → Move**. Houses and pines can move, too.
+- Open **Ground** for grass colors and paving finishes. Preview a finish on a tile, then tap to buy it. Painting under a pot preserves its upgrades and bloom time.
+- Use **Flowers** to plant a new species. Tap a growing flower to inspect its timer, income, payout and upgrade. Harvesting earns garden XP. Tulips unlock at level 3 and sunflowers at level 5.
+- Look in **Buildings** for another cottage after buying your first pine. Each cottage has its own gardener. Lay sidewalks separately and connect beds you want the gardener to reach.
+- **Edit** contains gardener appearance, pronouns and removal. Check the refund before selling or discarding an item. **Help** contains the short controls guide.
 
-Planting a pine unlocks a $36 cottage. Build it beside connected paving to bring another gardener to the island.
+## Accounts and saving
 
-Guests can play immediately with automatic saves in this browser. Open **Save → Create account** to keep a private cloud copy of the current garden. Sign in with that email and password on a second device to open it. During play, signed-in gardens checkpoint about once a minute and retry after a lost connection. **Sync now** sends the latest checkpoint before switching devices. If both devices progressed independently, the player chooses which garden to keep. Signing out returns to the guest garden on that device. **Backup options** also supports manual export and restore. Away earnings accrue for up to eight hours per absence. A second tab waits while the first garden is open in browsers that support Web Locks.
+The browser saves guests automatically. In **Save**, choose **Continue with Google** or **Email me a sign-in link** to play the same account garden on another device. Current password players can use the existing-account option and link Google from inside their garden. When opening an email link on a second device, enter the email that requested it. The free Firebase project can send five passwordless sign-in emails a day. [Firebase Authentication limits](https://firebase.google.com/docs/auth/limits)
 
-## Run and publish
+Account saves checkpoint automatically during play and retry after a lost connection. **Sync now** sends changes before switching devices. Competing edits prompt a choice. Signing out reopens that browser's guest garden. Guest backups can be restored locally.
 
-Open `game/project.godot` in Godot 4.7.2 and press F6 on the Island scene, or F5 from the editor. With matching web export templates installed, run from the repository root:
+V2.1 preserves the opening balance already held in an existing cloud garden. When a guest first opens a new cloud garden, up to $100 in guest coins and the island layout carry over. The full original guest garden stays on the device. Subsequent cloud saves check spending, earnings, the first-path reward and revisions. Each absence pays at most eight hours of passive income.
+
+## Development
+
+Open `game/project.godot` in Godot 4.7.2, or run these commands from the repository root with its web templates installed.
 
 ```sh
 godot --headless --path game --import
 godot --headless --path game --script tests/test_garden.gd -- "$(mktemp -d)"
+godot --headless --path game --script tests/test_expansion.gd
 mkdir -p web
 godot --headless --path game --export-release Web ../web/index.html
 python3 tools/prepare_web.py web
@@ -27,6 +37,4 @@ NODE_PATH=/tmp/garden-tools/node_modules node tools/build-accounts.cjs web
 python3 -m http.server 8000 --directory web
 ```
 
-Open `http://localhost:8000`. To make a single HTML file for a current desktop browser, run `python3 tools/standalone.py web Sprout-Idle-Garden.html`. The hosted build uses standard Godot web files and a stable browser storage location. Local-file storage varies by browser.
-
-The Pages workflow builds from source on pushes to main. After the phone playtest passes, it publishes the export to the Pages source branch, `gh-pages`, and requests a Pages build.
+Open `http://localhost:8000`. For an offline, local-save desktop copy, run `python3 tools/standalone.py web Sprout-Idle-Garden.html`. The GitHub Actions workflow tests the game, migration and wallet rules, and publishes the tested export to the `gh-pages` branch. The V2.1 mobile profile compares a starter garden and a populated V2 island on the same mobile viewport in Chrome and WebKit.

@@ -1,0 +1,154 @@
+extends SceneTree
+
+const Island=preload("res://scripts/island.gd")
+const Garden=preload("res://scripts/garden.gd")
+var game
+var result := {"screens":{},"world":{}}
+
+func _initialize() -> void:
+	call_deferred("run")
+
+func screen() -> Dictionary:
+	var buttons:={}
+	var active:Node=game.hud.overlay if game.hud.overlay.visible else game.hud.frame
+	for node in active.find_children("*","BaseButton",true,false):
+		var b:=node as BaseButton
+		if not b.is_visible_in_tree(): continue
+		var title:String=b.accessibility_name
+		if title.is_empty() and b is Button: title=b.text
+		if title.is_empty(): title=b.tooltip_text
+		var where:=b.get_global_rect().get_center().round()
+		buttons[title]=[int(where.x),int(where.y)]
+	return buttons
+
+func press(caption:String) -> bool:
+	var active:Node=game.hud.overlay if game.hud.overlay.visible else game.hud.frame
+	for node in active.find_children("*","Button",true,false):
+		var b:=node as Button
+		if b.is_visible_in_tree() and not b.disabled:
+			if b.text.begins_with(caption) or b.accessibility_name.begins_with(caption):
+				b.pressed.emit()
+				return true
+	return false
+
+func coords(key:String,cell:Vector2i,y:float) -> void:
+	var p:Vector2=game.camera.unproject_position(Vector3(cell.x,y,cell.y))
+	result.world[key]=[roundi(p.x),roundi(p.y)]
+
+func fresh(stamp:int) -> Dictionary:
+	var snapshot:={"version":4,"harvests":82,"cash":30000,"time":stamp,
+		"goal_ready":true,"goal_claimed":true,"ground":[],"pots":[],"trees":[]}
+	for x in range(-3,4):
+		for y in range(-3,4):
+			var c:=Vector2i(x,y)
+			var kind:="home" if c==Garden.HOME else "path" if y==0 else "grass"
+			snapshot.ground.append([x,y,kind])
+			if kind=="grass" and y!=2 and (x+y)%2==0:
+				snapshot.pots.append([x,y,stamp+3600,"pansy" if x%2==0 else "daisy"])
+	snapshot.trees.append([0,2])
+	return snapshot
+
+func settle_layout() -> void:
+	await process_frame
+	await process_frame
+	game.hud.layout()
+	await process_frame
+	game.hud.layout()
+	await process_frame
+
+func run() -> void:
+	var args:=OS.get_cmdline_user_args()
+	root.size=Vector2i(420,760)
+	game=Island.new()
+	game.save_directory=args[0]
+	root.add_child(game)
+	await settle_layout()
+	result.screens.opening=screen()
+	for category:String in ["Edit","Ground","Flowers","Buildings"]:
+		press(category)
+		await settle_layout()
+		result.screens[category.to_lower()]=screen()
+		press(category)
+		await settle_layout()
+	coords("starter",Garden.START_POT,.62)
+	coords("bed",Vector2i(1,1),0)
+	coords("bed_flower",Vector2i(1,1),.50)
+	coords("invalid_drop",Vector2i(-1,0),0)
+	game.garden.pots[Garden.START_POT]=game.now()
+	game.garden.harvest(Garden.START_POT,game.now())
+	game.garden.move_pot(Garden.START_POT,Vector2i(1,1))
+	game.rebuild()
+	game.update_hud()
+	await settle_layout()
+	result.screens.reward=screen()
+	game.garden.collect_goal()
+	game.select_tool("land")
+	await settle_layout()
+	result.screens.active=screen()
+	coords("shore_first",Vector2i(2,1),-.345)
+	game.interact(Vector2i(2,1))
+	coords("shore_next",Vector2i(2,0),-.345)
+	game.reset_tool()
+	game._frame_camera()
+	coords("purchased",Vector2i(2,1),0)
+	result["legacy"]=fresh(game.now())
+	var loaded:bool=game.garden.decode(JSON.stringify(result.legacy))
+	if not loaded:
+		push_error("Mature V2 fixture failed to migrate")
+		quit(1)
+		return
+	game.rebuild()
+	game.update_hud()
+	await settle_layout()
+	coords("mature_home",Garden.HOME,.55)
+	coords("mature_pansy",Vector2i(0,-2),.46)
+	coords("mature_empty",Vector2i(1,2),0)
+	coords("mature_empty_two",Vector2i(2,2),0)
+	coords("mature_under_pansy",Vector2i(0,-2),0)
+	coords("mature_path",Vector2i(2,0),0)
+	coords("mature_cottage",Vector2i(-1,2),0)
+	coords("mature_pine",Vector2i(0,2),.55)
+	press("Flowers")
+	await settle_layout()
+	result.screens.mature_flowers=screen()
+	press("Flowers")
+	await settle_layout()
+	press("Buildings")
+	await settle_layout()
+	result.screens.mature_buildings=screen()
+	press("Buildings")
+	await settle_layout()
+	game.interact(Vector2i(0,-2))
+	await settle_layout()
+	result.screens.inspection=screen()
+	press("Upgrade")
+	await settle_layout()
+	result.screens.upgraded=screen()
+	game.hud.close_panels()
+	game.hud.show_avatar()
+	await settle_layout()
+	result.screens.avatar=screen()
+	game.hud.close_panels()
+	game.hud.confirm_removal(Vector2i(0,2),game.garden,"remove")
+	await settle_layout()
+	result.screens.removal=screen()
+	game.hud.close_panels()
+	press("Ground")
+	press("Grass colors")
+	await settle_layout()
+	result.screens.colors=screen()
+	game.hud.close_panels()
+	press("Ground")
+	press("Paving finishes")
+	await settle_layout()
+	result.screens.paving=screen()
+	game.hud.close_panels()
+	for cell in [Vector2i(-4,0),Vector2i(4,0),Vector2i(0,-4),Vector2i(0,4)]:
+		if game.mode!="land": game.select_tool("land")
+		coords("edge_%d_%d"%[cell.x,cell.y],cell,-.345)
+		game.interact(cell)
+	var output:=FileAccess.open(args[1],FileAccess.WRITE)
+	output.store_string(JSON.stringify(result))
+	output.close()
+	game.free()
+	quit()
