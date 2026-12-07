@@ -2,14 +2,16 @@
 import base64
 import gzip
 import json
+import re
 import sys
 from pathlib import Path
 
 source = Path(sys.argv[1])
 destination = Path(sys.argv[2])
 assets = {}
-for suffix in ("wasm", "pck"):
-    name = "index." + suffix
+html = (source / "index.html").read_text()
+config = json.loads(re.search(r"^const config = (.+);$", html, re.MULTILINE)[1])
+for name in ("index.wasm", config.get("mainPack", "index.pck")):
     assets[name] = base64.b64encode(gzip.compress((source / name).read_bytes(), mtime=0)).decode()
 js = (source / "index.js").read_text().replace("</script", r"<\/script")
 bootstrap = """
@@ -26,7 +28,6 @@ window.fetch = async function(request, options) {
 };
 </script>
 """.replace("__FILES__", json.dumps(assets))
-html = (source / "index.html").read_text()
 marker = '<script src="index.js"></script>'
 assert html.count(marker) == 1
 destination.write_text(html.replace(marker, bootstrap + "<script>" + js + "</script>"))

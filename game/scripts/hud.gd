@@ -183,7 +183,7 @@ func _build_backup() -> void:
 	var col:=VBoxContainer.new()
 	modal.add_child(col)
 	col.add_theme_constant_override("separation",8)
-	var title:=label("Sprout Idle Garden · Save",21)
+	var title:=label("Sprout Idle Garden · v%s" % ProjectSettings.get_setting("application/config/version"),21)
 	title.add_theme_font_override("font",serif)
 	col.add_child(title)
 	var info:=label("Keep a copy of this text to restore your island in another browser.",15)

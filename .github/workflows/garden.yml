@@ -39,6 +39,7 @@ jobs:
           mkdir -p web
           godot --headless --path game --export-release Web ../web/index.html
           test -s web/index.wasm && test -s web/index.pck
+          python3 tools/prepare_web.py web
       - name: Play the opening and reopen the saved garden in Chrome
         run: |
           npm install --prefix "$RUNNER_TEMP/garden-qa" --no-audit --no-fund playwright@1.57.0
@@ -73,7 +74,8 @@ jobs:
           git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
           git fetch --depth=1 origin gh-pages
           git checkout -q -b gh-pages FETCH_HEAD
-          git rm -rq --ignore-unmatch .
+          # Cached release pages can still start with their original content-addressed pack.
+          git rm -rq --ignore-unmatch -- . ':(exclude)garden-*.pck'
           tar -xf ../artifact/artifact.tar
           touch .nojekyll
           git config user.name "github-actions[bot]"

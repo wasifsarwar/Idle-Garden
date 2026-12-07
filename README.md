@@ -19,6 +19,7 @@ godot --headless --path game --import
 godot --headless --path game --script tests/test_garden.gd -- "$(mktemp -d)"
 mkdir -p web
 godot --headless --path game --export-release Web ../web/index.html
+python3 tools/prepare_web.py web
 python3 -m http.server 8000 --directory web
 ```
 
