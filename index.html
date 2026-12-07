@@ -3,38 +3,50 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta property="og:title" content="Sprout Idle Garden">
 <meta name="description" content="Grow flowers, plant pines, and build a little island garden. Your garden saves as you play.">
-<meta name="application-version" content="2.0.0">
-<meta name="theme-color" content="#afe4ec"><link rel="icon" href="index.icon.png"><meta name="application-name" content="Sprout Idle Garden"><title>Sprout Idle Garden</title>
+<meta name="application-version" content="2.1.0">
+<meta name="referrer" content="no-referrer"><meta name="theme-color" content="#afe4ec"><link rel="icon" href="index.icon.png"><meta name="application-name" content="Sprout Idle Garden"><title>Sprout Idle Garden</title>
 <style>
 *{box-sizing:border-box}html,body,canvas{width:100%;height:100%;margin:0;display:block}body{background:#afe4ec;color:#294737}canvas{outline:0;touch-action:none}#splash{position:fixed;inset:0;display:grid;place-content:center;text-align:center;background:#afe4ec;padding:2rem}h1{font:normal clamp(40px,8vw,70px) Georgia,serif;margin:0 0 14px}p{font:16px system-ui;margin:0}
 
 dialog{border:1px solid #b4bac0;border-radius:18px;padding:22px;width:min(92vw,380px);max-height:88dvh;overflow:auto;color:#353650;background:#fcf8f1;box-shadow:0 12px 40px #36545c33;font:16px system-ui}
 dialog::backdrop{background:#203d4b66}dialog h2{margin:0 0 8px;font-size:23px}dialog p{line-height:1.45;margin:6px 0 14px}dialog label{display:block;font-size:14px;margin:10px 0}
 dialog input{display:block;width:100%;margin-top:5px;padding:10px;border:1px solid #c4becd;border-radius:8px;font:inherit}dialog button{min-height:42px;border:1px solid #b7b4cc;border-radius:10px;background:#eeeaf7;color:#353650;font:600 14px system-ui;padding:7px 12px;cursor:pointer}
-dialog .primary{background:#555981;color:white}dialog .actions{display:flex;flex-wrap:wrap;gap:7px;margin:10px 0}dialog .link{background:transparent;border:0;text-decoration:underline;padding:5px}dialog form{margin:0}dialog :disabled{opacity:.6}dialog [hidden]{display:none!important}dialog .foot{margin-top:16px;display:flex;justify-content:space-between}#account-status{font-size:14px}
+dialog details{margin:12px 0}dialog summary{cursor:pointer;font-size:14px;color:#505278;padding:6px 0}dialog .primary{background:#555981;color:white}dialog .actions{display:flex;flex-wrap:wrap;gap:7px;margin:10px 0}dialog .link{background:transparent;border:0;text-decoration:underline;padding:5px}dialog form{margin:0}dialog :disabled{opacity:.6}dialog [hidden]{display:none!important}dialog .foot{margin-top:16px;display:flex;justify-content:space-between}#account-status{font-size:14px}
 </style></head><body>
 <canvas id="canvas" tabindex="0" aria-label="Sprout Idle Garden"></canvas>
 <div id="splash" role="status"><h1>Sprout Idle Garden</h1><p id="message">Opening your garden…</p></div>
 <dialog id="account-dialog" aria-labelledby="account-title">
 <h2 id="account-title">Your garden</h2>
 <p id="account-status" role="status" aria-live="polite">Saved on this device.</p>
-<form id="account-form" hidden>
+<div id="account-form" hidden>
+<button type="button" class="primary" id="account-google">Continue with Google</button>
+<form id="account-email-form">
 <label>Email<input type="email" id="account-email" autocomplete="email" required maxlength="254"></label>
-<label>Password<input type="password" id="account-password" autocomplete="current-password" required maxlength="256"></label>
-<div class="actions"><button class="primary" value="login">Sign in</button><button value="register">Create account</button></div>
-<button type="button" class="link" id="account-reset">Reset password</button>
+<button type="submit" id="account-send">Email me a sign-in link</button>
 </form>
-<div class="actions" id="account-conflict" hidden><button id="account-remote">Open cloud garden</button><button id="account-local">Use this device’s garden</button></div>
-<div class="actions" id="account-member" hidden><button id="account-sync">Sync now</button><button id="account-out">Sign out</button></div>
+<details id="account-legacy"><summary>Migrate an existing password account</summary>
+<form id="account-legacy-form">
+<label>Account email<input type="email" id="account-legacy-email" autocomplete="username" required maxlength="254"></label>
+<label>Current password<input type="password" id="account-password" autocomplete="current-password" required maxlength="256"></label>
+<button type="submit">Open my existing garden</button>
+</form>
+</details>
+</div>
+<form id="account-confirm" hidden>
+<label>Confirm the email for this link<input type="email" id="account-confirm-email" autocomplete="email" required maxlength="254"></label>
+<button class="primary" type="submit">Finish sign-in</button>
+</form>
+<div class="actions" id="account-conflict" hidden><button id="account-remote">Open cloud garden</button><button id="account-local">Use this device’s layout</button></div>
+<div class="actions" id="account-member" hidden><button id="account-sync">Sync now</button><button id="account-link-google">Link Google to this garden</button><button id="account-link-email">Enable email-link sign-in</button><button id="account-out">Sign out</button></div>
 <div class="foot"><button class="link" id="account-backup">Backup options</button><button id="account-close">Close</button></div>
 </dialog>
-<script src="accounts-d7bad78e4d839003.js"></script>
+<script src="accounts-fc451679a95ca2d9.js"></script>
 <script src="index.js"></script>
 <script>
 const canvas = document.querySelector("canvas");
 const splash = document.querySelector("#splash");
 const message = document.querySelector("#message");
-const config = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":true,"fileSizes":{"index.pck":50488,"index.wasm":39514754,"garden-c9decfa3a2c4f8d5.pck":50488},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4,"mainPack":"garden-c9decfa3a2c4f8d5.pck"};
+const config = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":true,"fileSizes":{"index.pck":90088,"index.wasm":39514754,"garden-023b45a1934b01d6.pck":90088},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4,"mainPack":"garden-023b45a1934b01d6.pck"};
 async function play() {
   const engine = new Engine(config);
   await engine.startGame({canvas, onProgress(loaded, total) {
@@ -44,11 +56,12 @@ async function play() {
   canvas.focus();
 }
 async function openGarden() {
+  const signedInHere = await window.SproutAccounts?.beforePlay;
   if (navigator.locks) {
     // Keep the original inter-tab lock so older open builds cannot write at the same time.
     await navigator.locks.request("sprout-isle-active-v1", {ifAvailable:true}, async lock => {
       if (!lock) {
-        message.textContent = "Your garden is open in another tab. Close that tab, then reload here.";
+        message.textContent = signedInHere ? "Signed in. Return to the tab where your garden is open, or close it and reload here." : "Your garden is open in another tab. Close that tab, then reload here.";
         return;
       }
       await play();
