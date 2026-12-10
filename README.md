@@ -54,7 +54,7 @@ V2.1 preserves the opening balance already held in an existing cloud garden. Whe
 | Sign-in and save conflicts | `cloud/accounts.js` connects the dialog to Godot. `account-providers.js` handles sign-in, `garden-sync.js` handles conflicts and retries, and `garden-records.js` writes Firestore transactions. |
 | Wallet validation | `cloud/economy.js` calculates checkpoints, including bridges, decorations and lamp-lit harvests. `cloud/firestore.rules` checks them on the server. |
 | Web builds and startup | `tools/prepare_web.py` prepares Pages exports, `runtime-loader.js` streams and caches the engine, and `standalone.py` builds the offline edition. |
-| Native tests | `tools/check-game.py` runs every `game/tests/test_*.gd` suite in its own temporary garden, so a new suite needs no registration. For example, `test_bridges.gd` covers bridge placement, routing, refunds and saves. |
+| Native tests | `tools/check-game.py` runs every `game/tests/test_*.gd` suite in its own temporary garden, so a new suite needs no registration. For example, `test_bridges.gd` covers bridge placement, routing, refunds and saves. `test_glyphs.gd` fails when a string in `game/scripts` uses a character the UI font (Open Sans SemiBold) cannot draw, such as `→`, and names the file, line and code point. |
 | Browser playtests | `tools/browser-test.cjs` and `accounts-test.cjs` exercise the exported game using the shared `browser-harness.cjs`. |
 
 Open `game/project.godot` in Godot 4.7.2, or run these commands from the repository root with its web templates installed.
