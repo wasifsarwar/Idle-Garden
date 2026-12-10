@@ -45,7 +45,7 @@ func run() -> void:
 		var invalid:Dictionary=JSON.parse_string(copy.encode())
 		invalid.seeds=[[Garden.START_POT.x,Garden.START_POT.y,seed]]
 		check(not copy.decode(JSON.stringify(invalid)) and copy.flower_id(MOVE_TO)==seed,seed+" rejects a mismatched wallet family atomically")
-		check(copy.remove_item(MOVE_TO,true,ready) and copy.seeds.is_empty() and copy.flows.sell==int(Garden.PRICES[seed])/2,seed+" sells cleanly")
+		check(copy.remove_item(MOVE_TO,ready) and copy.seeds.is_empty() and copy.flows.sell==int(Garden.PRICES[seed])/2,seed+" sells cleanly")
 		var plant:=art.planter(board,MOVE_TO,seed,5)
 		check(art.baked.has("flower/"+seed) and plant.get_child_count()==1,seed+" has a baked flower mesh")
 	board.free()

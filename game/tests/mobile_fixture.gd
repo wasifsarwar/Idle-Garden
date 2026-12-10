@@ -74,6 +74,43 @@ func settle_layout() -> void:
 	game.hud.layout()
 	await process_frame
 
+# The landscaping playtest sells two daisies together after building the cottage
+# and selling the pine. Each tap must reach its pot in that planted garden and
+# stay clear of the controls the selection shows.
+func record_selection() -> bool:
+	var shown:String=game.garden.encode()
+	var cells:Array[Vector2i]=[Vector2i(3,1),Vector2i(3,-1)]
+	game.garden.decode(JSON.stringify(result.planted))
+	game.garden.ground[Vector2i(-1,2)]="cottage"
+	game.garden.pines.erase(Vector2i(0,2))
+	game.rebuild()
+	game.select_tool("select")
+	await settle_layout()
+	result.screens.select_empty=screen()
+	for i in cells.size():
+		coords("select_%d" % i,cells[i],.4)
+		var at:=Vector2(result.world["select_%d" % i][0],result.world["select_%d" % i][1])
+		if game.pick_cell(at,true)!=cells[i] or game._over_controls(at): return false
+		game.interact(cells[i])
+	await settle_layout()
+	result.screens.selection=screen()
+	for i in cells.size():
+		if game._over_controls(Vector2(result.world["select_%d" % i][0],result.world["select_%d" % i][1])): return false
+	press("Actions")
+	await settle_layout()
+	result.screens.batch=screen()
+	press("Sell 2")
+	await settle_layout()
+	result.screens.batch_sale=screen()
+	var ready:bool=result.screens.batch_sale.has("Sell 2 for $8") and game.selected.size()==2
+	game.hud.close_panels()
+	game.reset_tool()
+	game.garden.decode(shown)
+	game.rebuild()
+	game.update_hud()
+	await settle_layout()
+	return ready
+
 func run() -> void:
 	var args:=OS.get_cmdline_user_args()
 	root.size=Vector2i(420,760)
@@ -167,6 +204,10 @@ func run() -> void:
 	await settle_layout()
 	result.screens.removal=screen()
 	game.hud.close_panels()
+	if not await record_selection():
+		push_error("Could not prepare the pot selection taps")
+		quit(1)
+		return
 	press("Ground")
 	press("Grass colors")
 	await settle_layout()

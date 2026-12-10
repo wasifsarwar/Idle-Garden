@@ -7,7 +7,7 @@ signal item_pressed(key: String)
 signal back_pressed
 
 const CATEGORIES := {
-	"Edit": ["move","inspect","remove","avatar","postcard"],
+	"Edit": ["move","select","inspect","remove","avatar","postcard"],
 	"Ground": ["land","path","bridge","Grass colors","Paving finishes"],
 	"Grass colors": ["grass_rose","grass_sage","grass_lavender","grass_honey","grass_lagoon","grass_russet"],
 	"Paving finishes": ["path_brick","path_slate","path_sandstone","path_seaglass"],
@@ -20,7 +20,7 @@ const CATEGORY_PARENT := {"Grass colors":"Ground","Paving finishes":"Ground","Se
 const CAPTIONS := {
 	"bench":"Cedar bench","birdbath":"Songbird bath","lantern":"Amber lantern",
 	"fountain":"Tiered fountain","coffee":"Coffee cart","lamp":"Garden lamp",
-	"move":"Move", "inspect":"Inspect", "remove":"Remove", "avatar":"Gardener", "postcard":"Postcard",
+	"move":"Move", "select":"Select pots", "inspect":"Inspect", "remove":"Remove", "avatar":"Gardener", "postcard":"Postcard",
 	"land":"Land", "path":"Sidewalk", "bridge":"Bridge", "pot":"Daisy", "pansy":"Pansy", "tulip":"Tulip",
 	"poppy":"California poppy","lavender":"Lavender","bluebell":"Bluebell",
 	"sunflower":"Sunflower", "pine":"Pine", "cottage":"Cottage", "grass_rose":"Rose grass",

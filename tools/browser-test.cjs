@@ -102,7 +102,27 @@ async function landscapeIsland(page, fixture) {
   await tap(world.mature_pine);
   await page.waitForTimeout(1150);
   await button("removal","Sell for");
-  await waitForGarden(page,s=>s.trees.length===0,"sell pine with quoted refund");
+  const unsold=await waitForGarden(page,s=>s.trees.length===0,"sell pine with quoted refund");
+  // Real touches select two daisies, then the selection bar and sheets sell exactly those pots.
+  // The recorded sheet shows both still growing, which keeps its buttons where the fixture measured them.
+  const growing=unsold.pots.filter(([x,z,bloom])=>x===3 && Math.abs(z)===1 && bloom>Date.now()/1000+60);
+  assert.equal(growing.length,2,"both daisies to sell are still growing");
+  await choose("edit","Edit","Select pots");
+  await tap(world.select_0);
+  await tap(world.select_1);
+  await page.waitForTimeout(1150);
+  await button("selection","Actions");
+  await page.waitForTimeout(1150);
+  await button("batch","Sell 2");
+  await page.waitForTimeout(1150);
+  await button("batch_sale","Sell 2 for $8");
+  const sold=await waitForGarden(page,s=>s.pots.length===unsold.pots.length-2,"sell two selected pots together");
+  assert.deepEqual(
+    unsold.pots.map(([x,z])=>x+","+z).filter(cell=>cell!=="3,1" && cell!=="3,-1").sort(),
+    sold.pots.map(([x,z])=>x+","+z).sort(),
+    "the sale removes only the selected pots"
+  );
+  await button("select_empty","Done");
   await choose("ground","Ground","Land");
   let total=49;
   for(const edge of ["-4_0","0_-4","0_4"]) {

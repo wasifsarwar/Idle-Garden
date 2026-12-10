@@ -10,9 +10,10 @@ const Furnishings = preload("res://scripts/furnishings.gd")
 const MISSING := Vector2i(99,99)
 const STEP_TIME := Gardeners.STEP_TIME
 const Worker = Gardeners.Worker
-# Land and bridges are bought on the water beside the island.
+# Water placement uses the sea surface for both picking and outlines.
 const WATER_TOOLS := ["land","bridge"]
 const LIT_BLOOM_SCALE := 1.2
+const STALE_BATCH := "The totals changed. Review them again."
 
 var garden := Garden.new()
 var art := Models.new()
@@ -47,6 +48,10 @@ var zoom_factor := 1.0
 var view_pan := Vector3.ZERO
 var touches := {}
 var navigating := false
+# Selected flowerpots live only here, never in the save, and clear with the tool.
+var selected: Dictionary[Vector2i,bool] = {}
+var group_anchor := MISSING
+var group_target := MISSING
 
 var gardeners := Gardeners.new()
 var workers: Dictionary[Vector2i, Worker]:
@@ -117,6 +122,7 @@ func _ready() -> void:
 	add_child(sky)
 	art.scenery(self)
 	add_child(hud)
+	hud.can_reach_pot = gardeners.can_reach_pot
 	hud.tool_selected.connect(select_tool)
 	hud.garden_action.connect(_hud_action)
 	hud.claim.connect(_claim)
@@ -257,6 +263,7 @@ func _notification(what:int) -> void:
 		_cancel_gesture()
 		touches.clear()
 		navigating=false
+		_interrupt_batch()
 		garden.settle(now())
 		save()
 
@@ -281,6 +288,11 @@ func _frame_camera() -> void:
 		extent=maxf(extent,Vector2(cell.x-middle.x,cell.y-middle.z).length()+.75)
 	if mode in WATER_TOOLS: extent+=.62
 	var fit:=maxf(7.10,maxf(extent*1.78/aspect,extent*1.62))
+	if mode=="land":
+		# Detached islets can begin anywhere. Keep the full build area in view at 1x.
+		middle=Vector3.ZERO
+		extent=Vector2.ONE.length()*(Garden.BOUND+.6)
+		fit=maxf(2.0*extent/aspect,1.62*extent)
 	var pan_limit:=extent*(1.0-1.0/zoom_factor)
 	view_pan=view_pan.limit_length(pan_limit)
 	middle+=view_pan
@@ -367,6 +379,7 @@ func rebuild() -> void:
 		bloom_seconds[cell]=garden.bloom_time(cell)
 		if garden.lamp_lit(cell): lit_plants[cell]=true
 	gardeners.sync(garden, art, topology_changed)
+	_prune_selection()
 	var new_sightings:=butterfly_visitors.sync(garden)
 	if new_sightings!=0 and is_node_ready():
 		for id:int in ButterflyVisitors.VISITORS.size():
@@ -385,7 +398,9 @@ func _eligible(tool:String,cell:Vector2i) -> bool:
 		"move": return garden.movable(cell)
 		"drop": return garden.can_place("move",cell)
 		"inspect": return garden.pots.has(cell) or garden.decor.has(cell)
-		"remove","sell","discard": return garden.refund(cell)>=0
+		"remove","sell": return garden.refund(cell)>=0
+		"select": return garden.pots.has(cell) and not selected.has(cell)
+		"group": return false
 		_: return garden.can_place(tool,cell)
 
 func refresh_marks() -> void:
@@ -397,26 +412,54 @@ func refresh_marks() -> void:
 		for z in range(-Garden.BOUND,Garden.BOUND+1):
 			if not _eligible(mode,Vector2i(x,z)): continue
 			positions.append(Vector3(x,height,z))
+	_draw_outlines(positions)
+	if mode in ["select","group"]: _draw_selection()
+
+func _draw_outlines(positions:PackedVector3Array) -> void:
 	if positions.is_empty(): return
 	# All destination outlines share a single draw call.
-	var mesh:=BoxMesh.new()
-	mesh.size=Vector3.ONE
-	mesh.material=art.mat("fff3b9")
-	var batch:=MultiMesh.new()
-	batch.transform_format=MultiMesh.TRANSFORM_3D
-	batch.mesh=mesh
-	batch.instance_count=positions.size()*8
-	var index:=0
+	var parts:Array[Transform3D]=[]
 	for pt in positions:
 		for sx:float in [-1,1]:
 			for sz:float in [-1,1]:
-				batch.set_instance_transform(index,Transform3D(Basis.from_scale(Vector3(.18,.022,.024)),pt+Vector3(sx*.34,0,sz*.42)))
-				batch.set_instance_transform(index+1,Transform3D(Basis.from_scale(Vector3(.024,.022,.18)),pt+Vector3(sx*.42,0,sz*.34)))
-				index+=2
+				parts.append(Transform3D(Basis.from_scale(Vector3(.18,.022,.024)),pt+Vector3(sx*.34,0,sz*.42)))
+				parts.append(Transform3D(Basis.from_scale(Vector3(.024,.022,.18)),pt+Vector3(sx*.42,0,sz*.34)))
+	_add_marks("fff3b9",parts)
+
+func _add_marks(color:String,parts:Array[Transform3D]) -> void:
+	var mesh:=BoxMesh.new()
+	mesh.size=Vector3.ONE
+	mesh.material=art.mat(color)
+	var batch:=MultiMesh.new()
+	batch.transform_format=MultiMesh.TRANSFORM_3D
+	batch.mesh=mesh
+	batch.instance_count=parts.size()
+	for index in parts.size(): batch.set_instance_transform(index,parts[index])
 	var instance:=MultiMeshInstance3D.new()
 	instance.multimesh=batch
 	instance.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	marks.add_child(instance)
+
+# Selected pots wear a solid frame. During a group move the chosen pot gets an
+# inner frame and every destination shows whether it is open.
+func _draw_selection() -> void:
+	var cells:=_selection()
+	_frame_cells(cells,.44,.06,"585a88")
+	if group_anchor==MISSING: return
+	_frame_cells([group_anchor],.32,.05,"fff3b9")
+	if group_target==MISSING: return
+	var targets:=garden.group_destinations(cells,group_target-group_anchor)
+	for dest:Vector2i in targets: art.drop_marker(marks,dest,targets[dest] and group_target!=group_anchor)
+
+func _frame_cells(cells:Array,half:float,thick:float,color:String) -> void:
+	if cells.is_empty(): return
+	var parts:Array[Transform3D]=[]
+	for cell:Vector2i in cells:
+		var at:=Vector3(cell.x,.075,cell.y)
+		for side:float in [-half,half]:
+			parts.append(Transform3D(Basis.from_scale(Vector3(half*2+thick,.03,thick)),at+Vector3(0,0,side)))
+			parts.append(Transform3D(Basis.from_scale(Vector3(thick,.03,half*2+thick)),at+Vector3(side,0,0)))
+	_add_marks(color,parts)
 
 func _process(delta:float) -> void:
 	elapsed+=delta
@@ -453,7 +496,14 @@ func update_hud() -> void:
 			"land": detail="Tap water to add land. Select Done when finished."
 			"bridge": detail="Tap water beside the island to add a bridge. Select Done when finished."
 			"inspect": detail="Choose a flower or a decoration."
-			"remove","sell","discard": detail="Tap an item to see its refund."
+			"remove","sell": detail="Tap an item to see its refund."
+			"select": detail="Tap flowerpots to select them, then choose Actions."
+			"group":
+				match _group_stage():
+					"anchor": detail="Tap the selected pot you want to place first."
+					"target": detail="Tap where that pot should go. The others keep their spacing."
+					"valid": detail="Tap the same tile again or choose Move here."
+					_: detail="Every pot needs open grass. Choose another tile."
 			"cottage": detail="Place on grass. A sidewalk lets the gardener reach flowers."
 			_:
 				detail="Tap to preview or drag to paint." if _finish_tool() else "Choose a marked tile."
@@ -469,6 +519,7 @@ func update_hud() -> void:
 			var count:=brush_cells.size()
 			detail="%d %s · %s" % [count,"tile" if count==1 else "tiles",hud._money(count*int(Garden.PRICES[mode]))]
 			detail+=" · Budget reached" if brush_full else " · Release to paint"
+		if mode in ["select","group"]: title="Selecting pots"
 	elif garden.goal_ready and not garden.goal_claimed:
 		title="Beside the path"
 		detail="Your gardener can reach the pot."
@@ -481,6 +532,11 @@ func update_hud() -> void:
 	var message:=toast if Time.get_ticks_msec()<toast_until else storage_error
 	hud.set_garden(garden)
 	hud.has_decor_preview=decor_target!=MISSING
+	hud.selection_count=selected.size()
+	hud.group_stage=_group_stage()
+	# Batch sheets exist only while pots are selected, so a cleared selection never leaves a quote open.
+	if hud.sheet_mode in ["batch","batch_sell"] and (mode!="select" or selected.is_empty()): hud.close_panels()
+	if hud.sheet_mode=="batch": hud.refresh_batch(_batch_plan(now()))
 	hud.display(mode,garden.cents,garden.income_rate(),title,detail,garden.goal_ready and not garden.goal_claimed,message)
 
 func _finish_tool() -> bool:
@@ -510,6 +566,10 @@ func reset_tool() -> void:
 	_clear_preview()
 	mode=""
 	picked=MISSING
+	selected.clear()
+	group_anchor=MISSING
+	group_target=MISSING
+	if hud.sheet_mode in ["batch","batch_sell"]: hud.close_panels()
 
 func select_tool(tool:String) -> void:
 	var previous:=mode
@@ -609,10 +669,20 @@ func _hud_action(action:String,cell:Vector2i,value:String) -> void:
 				save()
 			if garden.pots.has(cell): hud.inspect(cell,garden,now())
 		"remove":
-			if garden.remove_item(cell,value=="sell",now()):
+			if garden.remove_item(cell,now()):
 				reset_tool()
 				rebuild()
 				save()
+		"batch_open","batch_harvest","batch_upgrade","batch_sell_offer","batch_sell","batch_move","selection_clear":
+			if mode=="select": _batch_action(action,value)
+		"group_confirm":
+			if mode=="group": _commit_group()
+		"group_cancel":
+			if mode=="group":
+				mode="select"
+				group_anchor=MISSING
+				group_target=MISSING
+				refresh_marks()
 		"avatar":
 			var parts:=value.split("|")
 			if parts.size()==2 and garden.set_avatar(parts[0],parts[1]):
@@ -632,8 +702,23 @@ func interact(cell:Vector2i) -> void:
 		"inspect":
 			if garden.decor.has(cell): hud.inspect_decor(cell,garden)
 			elif garden.pots.has(cell): hud.inspect(cell,garden,now())
-		"remove","sell","discard":
+		"remove","sell":
 			if garden.ground.has(cell): hud.confirm_removal(cell,garden,mode)
+		"select":
+			if not garden.pots.has(cell): say("Tap a flowerpot to select it.")
+			elif selected.has(cell): selected.erase(cell)
+			else: selected[cell]=true
+			refresh_marks()
+		"group":
+			if group_anchor==MISSING:
+				if selected.has(cell): group_anchor=cell
+				else: say("Tap one of the selected pots first.")
+			elif cell==group_target: _commit_group()
+			elif cell==group_anchor:
+				group_anchor=MISSING
+				group_target=MISSING
+			else: group_target=cell
+			refresh_marks()
 		"":
 			var payout:=garden.flower_value(cell) if garden.pots.has(cell) else 0
 			if garden.harvest(cell,now()):
@@ -673,6 +758,115 @@ func interact(cell:Vector2i) -> void:
 			else:
 				say("Choose a marked tile.")
 	update_hud()
+
+func _picks_items() -> bool:
+	return mode in ["","move","inspect","remove","sell","select"] or (mode=="group" and group_anchor==MISSING)
+
+func _selection() -> Array:
+	var cells:Array=selected.keys()
+	cells.sort()
+	return cells
+
+func _prune_selection() -> void:
+	for cell:Vector2i in selected.keys():
+		if not garden.pots.has(cell): selected.erase(cell)
+	if not selected.has(group_anchor):
+		group_anchor=MISSING
+		group_target=MISSING
+	if mode=="group" and selected.is_empty(): mode="select"
+
+# Each quote carries a token of the exact pots and total it shows. A batch
+# applies only while a fresh quote still produces the same token.
+func _batch_plan(stamp:int) -> Dictionary:
+	var plan:=garden.batch_plan(_selection(),stamp)
+	plan.upgrade_token="%d|%s" % [plan.upgrade_cost,str(plan.upgrade)]
+	plan.sell_token="%d|%s" % [plan.refund,str(plan.pots)]
+	return plan
+
+func _show_batch(plan:Dictionary,note:="") -> void:
+	if plan.pots.is_empty(): hud.close_panels()
+	else: hud.show_batch(plan,note)
+
+func _batch_action(action:String,token:String) -> void:
+	var stamp:=now()
+	var plan:=_batch_plan(stamp)
+	match action:
+		"batch_open": _show_batch(plan)
+		"selection_clear":
+			selected.clear()
+			refresh_marks()
+		"batch_move":
+			if plan.pots.is_empty(): return
+			hud.close_panels()
+			mode="group"
+			group_anchor=plan.pots[0] if plan.pots.size()==1 else MISSING
+			group_target=MISSING
+			refresh_marks()
+		"batch_harvest":
+			var result:=garden.harvest_pots(plan.pots,stamp)
+			if result.picked==0:
+				_show_batch(_batch_plan(stamp),"Nothing is ripe yet.")
+				return
+			save()
+			hud.close_panels()
+			say("Picked %d  ·  %s" % [result.picked,_payout(result.paid)])
+		"batch_upgrade":
+			if token!=plan.upgrade_token or plan.upgrade.is_empty():
+				_show_batch(plan,STALE_BATCH)
+			elif garden.upgrade_pots(plan.upgrade,plan.upgrade_cost,stamp):
+				hud.close_panels()
+				rebuild()
+				save()
+				say("Upgraded %s  ·  −%s" % [hud._pot_count(plan.upgrade.size()),hud._money(plan.upgrade_cost)])
+			else: _show_batch(_batch_plan(stamp),"More coins needed.")
+		"batch_sell_offer":
+			if plan.sellable: hud.confirm_batch_sale(plan)
+			else: _show_batch(plan)
+		"batch_sell":
+			if token!=plan.sell_token or not plan.sellable:
+				_show_batch(plan,STALE_BATCH)
+			elif garden.sell_pots(plan.pots,plan.refund,stamp):
+				hud.close_panels()
+				rebuild()
+				save()
+				say("Sold %s  ·  %s" % [hud._pot_count(plan.pots.size()),_payout(plan.refund)])
+
+func _group_stage() -> String:
+	if mode!="group": return ""
+	if group_anchor==MISSING: return "anchor"
+	if group_target==MISSING: return "target"
+	var offset:=group_target-group_anchor
+	if offset==Vector2i.ZERO or garden.group_destinations(_selection(),offset).values().has(false): return "blocked"
+	return "valid"
+
+# The whole group moves by the anchor's offset in one save, or not at all.
+func _commit_group() -> void:
+	if _group_stage()!="valid":
+		say("Every pot needs open grass.")
+		return
+	var cells:=_selection()
+	var offset:=group_target-group_anchor
+	if not garden.move_pots(cells,offset):
+		say("Every pot needs open grass.")
+		return
+	var moved:Dictionary[Vector2i,bool]={}
+	for cell:Vector2i in cells: moved[cell+offset]=true
+	selected=moved
+	group_anchor=MISSING
+	group_target=MISSING
+	mode="select"
+	rebuild()
+	save()
+	say("Moved %s" % hud._pot_count(cells.size()))
+
+# Leaving the game drops an unconfirmed destination and any open batch sheet,
+# so nothing confirmed before the interruption can apply afterwards.
+func _interrupt_batch() -> void:
+	if hud.sheet_mode in ["batch","batch_sell"]: hud.close_panels()
+	if group_target!=MISSING:
+		group_target=MISSING
+		refresh_marks()
+		update_hud()
 
 func sweep(from:Vector2,to:Vector2) -> void:
 	var amount:=0
@@ -853,7 +1047,7 @@ func _unhandled_input(event:InputEvent) -> void:
 		last_pointer_pos=location
 		down_at=location
 		down_ms=Time.get_ticks_msec()
-		down_cell=pick_cell(location,mode in ["","move","inspect","remove","sell","discard"])
+		down_cell=pick_cell(location,_picks_items())
 	elif pressed and pointer==id:
 		pressed=false
 		pointer=-2
@@ -872,4 +1066,4 @@ func _unhandled_input(event:InputEvent) -> void:
 				refresh_marks()
 			update_hud()
 		else:
-			interact(pick_cell(location,mode in ["","move","inspect","remove","sell","discard"]))
+			interact(pick_cell(location,_picks_items()))

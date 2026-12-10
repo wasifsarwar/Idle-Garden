@@ -136,6 +136,10 @@ func _draw() -> void:
 			face([Vector2(0,-6),Vector2(9,5),Vector2(-9,5)],"478779")
 			face([Vector2(0,-11),Vector2(6,0),Vector2(-6,0)],"72a792")
 
+		"select":
+			draw_rect(Rect2(-8,-8,16,16),Color("#f6f1fb"))
+			draw_rect(Rect2(-8,-8,16,16),Color("#65597c"),false,2)
+			draw_polyline(PackedVector2Array([Vector2(-4,0),Vector2(-1,4),Vector2(5,-4)]),Color("#5f8d68"),2.6,true)
 		"inspect":
 			draw_arc(Vector2(-2,-2),6,0,TAU,24,Color("#65597c"),2,true)
 			draw_line(Vector2(3,3),Vector2(9,9),Color("#65597c"),3,true)
