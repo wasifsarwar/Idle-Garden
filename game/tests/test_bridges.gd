@@ -59,7 +59,7 @@ func _placement() -> void:
 	check(trip.get("pot")==ISLET and trip.get("path")==[ENTRANCE,Vector2i.ZERO,Vector2i(1,0),SHORE,SPAN],"gardeners route across bridges to the flowers beside them")
 	check(g.walk_route().has(SPAN) and not Visitors.habitats(g).has(0),"bridges join the walk but butterflies still need a sidewalk")
 	cash=g.cents
-	check(g.refund(SHORE)==300 and g.remove_item(SHORE,true,103) and g.cents-cash==300 and g.flows.sell==300,"selling a bridge refunds $3")
+	check(g.refund(SHORE)==300 and g.remove_item(SHORE,103) and g.cents-cash==300 and g.flows.sell==300,"selling a bridge refunds $3")
 	check(not g.ground.has(SHORE) and g.closest_harvest(ENTRANCE,103).is_empty(),"the sold bridge returns to water and cuts off the islet")
 	var reach:=opened(100)
 	for x in range(SHORE.x,Garden.BOUND+1):
@@ -109,7 +109,7 @@ func _gardener(directory:String) -> void:
 		game._process(.15)
 		if g.harvested>picked: break
 	check(g.harvested==picked+1 and worker.cell==SPAN,"the gardener crosses both bridges to pick the islet flower")
-	check(g.remove_item(SHORE,true,game.now()),"sell the bridge behind the gardener")
+	check(g.remove_item(SHORE,game.now()),"sell the bridge behind the gardener")
 	game.rebuild()
 	game._process(.15)
 	var spot:=Vector2i(roundi(worker.model.position.x),roundi(worker.model.position.z))

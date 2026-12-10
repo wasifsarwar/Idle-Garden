@@ -38,7 +38,7 @@ func _initialize() -> void:
 	var remote_home:=Vector2i(0,4)
 	check(game.move_item(old_home,remote_home) and game.home_cell==remote_home,"relocate starter house")
 	check(game.ground[old_home]=="grass" and game.walk_route().is_empty(),"undo old home footprint and wait without a sidewalk")
-	check(not game.remove_item(remote_home,true,100),"starter house is protected")
+	check(not game.remove_item(remote_home,100),"starter house is protected")
 	check(game.buy("tulip",Vector2i(4,0),100),"plant new species")
 	check(game.upgrade_pot(Vector2i(4,0),100) and game.pot_level(Vector2i(4,0))==2,"upgrade one flower")
 	var ready:int=game.pots[Vector2i(4,0)]
@@ -52,9 +52,11 @@ func _initialize() -> void:
 	var copy:=Garden.new()
 	check(copy.decode(game.encode()) and copy.encode()==game.encode(),"all edited state survives reopening")
 	check(copy.home_cell==remote_home and copy.look=="feminine" and copy.pronouns=="they/them" and copy.finishes[Vector2i(0,-4)]=="grass_rose","relocated home and preview choices persisted")
-	check(game.refund(Vector2i(0,-4))==1100 and game.remove_item(Vector2i(0,-4),true,100),"sell tulip for half planting cost")
+	check(game.refund(Vector2i(0,-4))==1100 and game.remove_item(Vector2i(0,-4),100),"sell tulip for half planting cost")
 	check(game.flows.sell==1100 and game.finishes.get(Vector2i(0,-4))=="grass_rose","selling plant keeps its painted tile")
-	check(game.remove_item(Vector2i(0,-4),false,100) and not game.ground.has(Vector2i(0,-4)) and game.flows.sell==1100,"discard grass with zero refund")
+	var land_cash:=game.cents
+	check(game.refund(Vector2i(0,-4))==200 and game.remove_item(Vector2i(0,-4),100) and not game.ground.has(Vector2i(0,-4)),"sell the bare land for half its price")
+	check(game.cents-land_cash==200 and game.flows.sell==1300 and not game.finishes.has(Vector2i(0,-4)),"every removal credits its quoted refund")
 	check(game.flows.buy==4100 and game.flows.upgrade==1100,"record actual costs for cloud verification")
 	var bad:Dictionary=JSON.parse_string(copy.encode())
 	bad.upgrades.append([99,99,4])
@@ -152,7 +154,7 @@ func _wallet_edges() -> void:
 	for upgrade_level in 4:
 		check(blooming.upgrade_pot(here,100),"ripe flower can take successive upgrades")
 	check(blooming.harvest(here,100) and blooming.picks.daisy==5 and blooming.flows.harvest==1000,"a next-checkpoint bloom can legally be worth five weighted picks at the same timestamp")
-	check(blooming.remove_item(here,true,100) and blooming.flows.sell==400,"selling the harvested upgraded pot does not reverse its earned payout")
+	check(blooming.remove_item(here,100) and blooming.flows.sell==400,"selling the harvested upgraded pot does not reverse its earned payout")
 	var late:=100+Garden.MAX_AWAY+7200
 	check(g.settle(late)==Garden.MAX_AWAY*2 and g.settle(late)==0,"an uninterrupted ten-hour absence pays eight hours once")
 	check(g.settle(late+2)==4 and g.flows.idle==(Garden.MAX_AWAY+2)*2 and g.active_seconds==2 and g.away_windows==1,"active progress immediately after an eight-hour capped absence is a separate settlement")
@@ -160,7 +162,7 @@ func _wallet_edges() -> void:
 	g.cents=1000
 	check(g.buy("pot",Vector2i(0,1),late+2),"build a second pot before selling the upgraded one")
 	var amount_before:=g.cents
-	check(g.remove_item(here,true,late+2) and g.cents-amount_before==400 and g.flows.sell==400,"selling an upgraded daisy refunds half the original planting price")
+	check(g.remove_item(here,late+2) and g.cents-amount_before==400 and g.flows.sell==400,"selling an upgraded daisy refunds half the original planting price")
 
 func _routes() -> void:
 	var g:=Garden.new()

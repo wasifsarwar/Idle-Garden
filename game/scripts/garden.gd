@@ -291,7 +291,7 @@ func can_place(tool:String,cell:Vector2i) -> bool:
 		for offset:Vector2i in STEPS:
 			if ground.has(cell+offset): return true
 		return false
-	if tool in ["sell","discard","remove"]: return refund(cell)>=0
+	if tool in ["sell","remove"]: return refund(cell)>=0
 	if not ground.has(cell) or not unlocked(tool): return false
 	if FINISH_GROUND.has(tool):
 		var surface := "grass" if ground[cell] in ["home","cottage"] else String(ground[cell])
@@ -382,9 +382,7 @@ func _plant(tool: String, cell: Vector2i) -> void:
 func refund(cell:Vector2i) -> int:
 	var tool:=""
 	if decor.has(cell): return int(PRICES[decor[cell][0]])/2
-	if pots.has(cell):
-		if pots.size()==1: return -1
-		tool=SPECIES[species_id(cell)].tool
+	if pots.has(cell): return -1 if pots.size()==1 else pot_refund(cell)
 	elif pines.has(cell): tool="pine"
 	else:
 		match ground.get(cell):
@@ -396,7 +394,12 @@ func refund(cell:Vector2i) -> int:
 			_: return -1
 	return int(PRICES[tool])/2
 
-func remove_item(cell:Vector2i,sell:bool,now:int) -> bool:
+# Half the family's planting price, whatever the pot's level.
+func pot_refund(cell:Vector2i) -> int:
+	return int(PRICES[SPECIES[species_id(cell)].tool])/2
+
+# Every removal is a sale at the quoted refund.
+func remove_item(cell:Vector2i,now:int) -> bool:
 	var amount:=refund(cell)
 	if amount<0: return false
 	settle(now)
@@ -414,7 +417,113 @@ func remove_item(cell:Vector2i,sell:bool,now:int) -> bool:
 	else:
 		if ground[cell]=="path": finishes.erase(cell)
 		ground[cell]="grass"
-	if sell: _credit("sell",amount)
+	_credit("sell",amount)
+	return true
+
+# Batches act on selected flowerpots. Upgrades, sales and moves validate every
+# pot before changing anything, so a batch either applies in full or not at all.
+func _distinct_pots(cells:Array) -> bool:
+	if cells.is_empty(): return false
+	var seen:={}
+	for cell:Variant in cells:
+		if not cell is Vector2i or seen.has(cell) or not pots.has(cell): return false
+		seen[cell]=true
+	return true
+
+# Previews each batch action from the current garden. Cells that are not pots are ignored.
+func batch_plan(cells:Array,now:int) -> Dictionary:
+	var plan:={"pots":[],"ripe":[],"payout":0,"upgrade":[],"upgrade_cost":0,"maxed":[],"refund":0}
+	var seen:={}
+	for cell:Variant in cells:
+		if not cell is Vector2i or seen.has(cell) or not pots.has(cell): continue
+		seen[cell]=true
+		plan.pots.append(cell)
+		if now>=int(pots[cell]):
+			plan.ripe.append(cell)
+			plan.payout+=flower_value(cell)
+		var price:=upgrade_price(cell)
+		if price<0: plan.maxed.append(cell)
+		else:
+			plan.upgrade.append(cell)
+			plan.upgrade_cost+=price
+		plan.refund+=pot_refund(cell)
+	plan.sellable=not plan.pots.is_empty() and plan.pots.size()<pots.size()
+	return plan
+
+# Picks every ripe pot in the list. A pot a gardener already picked is still
+# growing, so it is skipped rather than paid twice. Paid is what actually landed in the wallet.
+func harvest_pots(cells:Array,now:int) -> Dictionary:
+	var result:={"picked":0,"paid":0}
+	var seen:={}
+	settle(now)
+	var before:=cents
+	for cell:Variant in cells:
+		if not cell is Vector2i or seen.has(cell): continue
+		seen[cell]=true
+		if harvest(cell,now): result.picked+=1
+	result.paid=cents-before
+	return result
+
+# Raises each pot exactly one level, only if the total still matches the quote.
+func upgrade_pots(cells:Array,expected_cost:int,now:int) -> bool:
+	if not _distinct_pots(cells): return false
+	var cost:=0
+	for cell:Vector2i in cells:
+		var price:=upgrade_price(cell)
+		if price<0: return false
+		cost+=price
+	if cost!=expected_cost: return false
+	settle(now)
+	if not _pay("upgrade",cost): return false
+	for cell:Vector2i in cells:
+		upgrades[cell]=pot_level(cell)+1
+		pots[cell]=mini(int(pots[cell]),last_income+bloom_time(cell))
+	return true
+
+# Sells the listed pots for the quoted total. At least one pot always stays.
+func sell_pots(cells:Array,expected_refund:int,now:int) -> bool:
+	if not _distinct_pots(cells) or cells.size()>=pots.size(): return false
+	var total:=0
+	for cell:Vector2i in cells: total+=pot_refund(cell)
+	if total!=expected_refund: return false
+	settle(now)
+	for cell:Vector2i in cells:
+		for items:Dictionary in [pots,kinds,seeds,upgrades]: items.erase(cell)
+	_credit("sell",total)
+	return true
+
+# Maps each pot's destination to whether it can land there. Tiles the group is
+# leaving count as open, so a group can shift onto its own footprint.
+func group_destinations(cells:Array,offset:Vector2i) -> Dictionary:
+	var leaving:={}
+	for cell:Variant in cells:
+		if cell is Vector2i and pots.has(cell): leaving[cell]=true
+	var targets:={}
+	for cell:Vector2i in leaving:
+		var dest:=cell+offset
+		targets[dest]=leaving.has(dest) or can_place("move",dest)
+	return targets
+
+# Moves every pot by the same offset, keeping its kind, seed, level and bloom time.
+func move_pots(cells:Array,offset:Vector2i) -> bool:
+	if offset==Vector2i.ZERO or not _distinct_pots(cells): return false
+	var targets:=group_destinations(cells,offset)
+	if targets.values().has(false): return false
+	var tables:Array[Dictionary]=[pots,kinds,seeds,upgrades]
+	var lifted:Array[Dictionary]=[]
+	for cell:Vector2i in cells:
+		var entry:={}
+		for t in tables.size():
+			if tables[t].has(cell): entry[t]=tables[t][cell]
+			tables[t].erase(cell)
+		lifted.append(entry)
+	for i in cells.size():
+		var dest:Vector2i=cells[i]+offset
+		for t:int in lifted[i]: tables[t][dest]=lifted[i][t]
+	var route:=walk_route()
+	for dest:Vector2i in targets:
+		for step:Vector2i in STEPS:
+			if route.has(dest+step): goal_ready=true
 	return true
 
 func set_avatar(appearance:String,words:String) -> bool:

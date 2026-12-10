@@ -19,7 +19,7 @@ const LEAF := Color("#496354")
 const NO_CELL := Vector2i(-1000,-1000)
 # Keep touch targets in place while a freshly opened scroll area lays out its
 # wrapped labels. Smaller viewports scroll the body beneath the fixed heading.
-const SHEET_HEIGHTS := {"flower":244,"avatar":420,"remove":235,"progress":280,"guide":370,"help":420}
+const SHEET_HEIGHTS := {"flower":244,"avatar":420,"remove":235,"progress":280,"guide":370,"help":420,"batch":400,"batch_sell":250}
 var ui := Control.new()
 var frame := Control.new()
 var footer := VBoxContainer.new()
@@ -42,6 +42,17 @@ var active_label: Label
 var done_button: Button
 var place_decor_button: Button
 var has_decor_preview:=false
+var selection_row := HBoxContainer.new()
+var selection_actions_button: Button
+var selection_clear_button: Button
+var group_confirm_button: Button
+# The island reports its transient pot selection before each display.
+var selection_count := 0
+var group_stage := ""
+var batch_plan := {}
+var batch_buttons := {}
+var batch_notes := {}
+var batch_note: Label
 var catalog := GardenCatalog.new()
 var categories: Dictionary = catalog.category_buttons
 var tools: Dictionary = catalog.item_buttons
@@ -237,17 +248,35 @@ func _dismiss_tip() -> void:
 func _build_active() -> void:
 	footer.add_child(active_row)
 	active_row.add_theme_stylebox_override("panel",style(PAPER,13,LINE))
+	var rows := VBoxContainer.new()
+	active_row.add_child(rows)
 	var actions := HBoxContainer.new()
-	active_row.add_child(actions)
+	rows.add_child(actions)
 	active_label = wrap_label("",14)
 	active_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	actions.add_child(active_label)
 	place_decor_button=button("Place",func(): garden_action.emit("place_decor",NO_CELL,""),true)
 	place_decor_button.hide()
 	actions.add_child(place_decor_button)
-	done_button = button("Done",func(): tool_selected.emit(""))
+	done_button = button("Done",_done)
 	actions.add_child(done_button)
+	# Selection actions sit on their own row so each caption fits beside a phone-sized label.
+	rows.add_child(selection_row)
+	selection_actions_button = button("Actions",func(): garden_action.emit("batch_open",NO_CELL,""),true)
+	selection_actions_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	selection_row.add_child(selection_actions_button)
+	selection_clear_button = button("Clear",func(): garden_action.emit("selection_clear",NO_CELL,""))
+	selection_row.add_child(selection_clear_button)
+	group_confirm_button = button("Move here",func(): garden_action.emit("group_confirm",NO_CELL,""),true)
+	group_confirm_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	selection_row.add_child(group_confirm_button)
+	selection_row.hide()
 	active_row.hide()
+
+# Done leaves the tool. During a group move it returns to the selection instead.
+func _done() -> void:
+	if current_mode == "group": garden_action.emit("group_cancel",NO_CELL,"")
+	else: tool_selected.emit("")
 
 func _toggle_category(group_name: String) -> void:
 	_show_category("" if open_category == group_name else group_name)
@@ -441,16 +470,77 @@ func confirm_removal(cell: Vector2i,state,_kind: String) -> void:
 		elif garden.pots.has(cell): reason = "Keep one flowerpot so there is always a flower to harvest."
 		sheet_body.add_child(wrap_label(reason))
 	else:
-		sheet_body.add_child(wrap_label("Sell for %s or discard for $0." % _money(refund)))
-		var amount := button("Sell for "+_money(refund),_remove.bind("sell"),true)
-		sheet_body.add_child(amount)
-		sheet_body.add_child(button("Discard for $0",_remove.bind("discard")))
+		var quote := "Selling returns %s." % _money(refund)
+		if garden.pots.has(cell) and garden.pot_level(cell) > 1: quote += " Upgrades are not refunded."
+		sheet_body.add_child(wrap_label(quote))
+		sheet_body.add_child(button("Sell for "+_money(refund),_remove,true))
 	layout.call_deferred()
 
-func _remove(choice: String) -> void:
+func _remove() -> void:
 	var cell := sheet_cell
 	close_panels()
-	garden_action.emit("remove",cell,choice)
+	garden_action.emit("remove",cell,"sell")
+
+func _pot_count(count: int) -> String:
+	return "1 pot" if count == 1 else "%d pots" % count
+
+# Lists what each batch action would do to the selected pots right now.
+func show_batch(plan: Dictionary,note := "") -> void:
+	_start_sheet("batch","")
+	batch_note = wrap_label(note,14,LEAF)
+	sheet_body.add_child(batch_note)
+	batch_buttons = {}
+	batch_notes = {}
+	for action:String in ["harvest","upgrade","sell","move"]:
+		var pressed := func(): garden_action.emit("batch_"+action,NO_CELL,str(batch_plan.get(action+"_token","")))
+		if action == "sell": pressed = func(): garden_action.emit("batch_sell_offer",NO_CELL,"")
+		batch_buttons[action] = button("",pressed,action == "harvest")
+		sheet_body.add_child(batch_buttons[action])
+		batch_notes[action] = wrap_label("",13,LEAF)
+		sheet_body.add_child(batch_notes[action])
+	batch_buttons.move.text = "Move together"
+	refresh_batch(plan)
+	layout.call_deferred()
+
+func refresh_batch(plan: Dictionary) -> void:
+	if sheet_mode != "batch": return
+	batch_plan = plan
+	var selected: int = plan.pots.size()
+	sheet_title.text = _pot_count(selected)+" selected"
+	batch_note.visible = not batch_note.text.is_empty()
+	var ripe: int = plan.ripe.size()
+	batch_buttons.harvest.text = "Harvest %d ripe · +%s" % [ripe,_money(plan.payout)] if ripe > 0 else "Nothing ripe yet"
+	batch_buttons.harvest.disabled = ripe == 0
+	batch_notes.harvest.text = "" if ripe == selected else "%d still growing" % (selected-ripe)
+	var growing: int = plan.upgrade.size()
+	var lines: Array[String] = []
+	if plan.maxed.size() > 0 and growing > 0: lines.append("%d fully upgraded · skipped" % plan.maxed.size())
+	if growing > 0 and garden.cents < plan.upgrade_cost: lines.append("Need %s more" % _money(plan.upgrade_cost-garden.cents))
+	batch_buttons.upgrade.text = "Upgrade %d · %s" % [growing,_money(plan.upgrade_cost)] if growing > 0 else "All fully upgraded"
+	batch_buttons.upgrade.disabled = growing == 0 or garden.cents < plan.upgrade_cost
+	batch_notes.upgrade.text = "\n".join(lines)
+	batch_buttons.sell.text = "Sell %d · %s" % [selected,_money(plan.refund)]
+	batch_buttons.sell.disabled = not plan.sellable
+	batch_notes.sell.text = "" if plan.sellable else "Keep one flowerpot on the island."
+	batch_buttons.move.disabled = selected == 0
+	for action:String in batch_notes: batch_notes[action].visible = not batch_notes[action].text.is_empty()
+
+# The sale is confirmed against the exact pots and total shown here.
+func confirm_batch_sale(plan: Dictionary) -> void:
+	var count: int = plan.pots.size()
+	var token := str(plan.get("sell_token",""))
+	_start_sheet("batch_sell","Sell "+_pot_count(count))
+	var quote := "Selling returns %s for %s." % [_money(plan.refund),_pot_count(count)]
+	for cell:Vector2i in plan.pots:
+		if garden.pot_level(cell) > 1:
+			quote += " Upgrades are not refunded."
+			break
+	sheet_body.add_child(wrap_label(quote))
+	sheet_body.add_child(button("Sell %d for %s" % [count,_money(plan.refund)],func():
+		close_panels()
+		garden_action.emit("batch_sell",NO_CELL,token),true))
+	sheet_body.add_child(button("Back to actions",func(): garden_action.emit("batch_open",NO_CELL,"")))
+	layout.call_deferred()
 
 func inspect_decor(cell:Vector2i,state) -> void:
 	if not state.decor.has(cell): return
@@ -476,6 +566,7 @@ func show_help() -> void:
 		sheet_body.add_child(wrap_label(help_details,14,LEAF))
 	sheet_body.add_child(wrap_label("Tap a ripe flower to harvest, or swipe across several. Tap a growing flower to see its timer and upgrades."))
 	sheet_body.add_child(wrap_label("Hold and drag a pot to move it. You can also choose Edit, then Move, tap an object, then tap its destination."))
+	sheet_body.add_child(wrap_label("Choose Edit, then Select pots. Tap flowerpots, then Actions to harvest, upgrade, sell or move them together."))
 	sheet_body.add_child(wrap_label("Choose Ground, then Land once and tap along the shore. Done returns to harvesting. Gardeners walk on sidewalks and bridges to reach flowers."))
 	sheet_body.add_child(wrap_label("Pinch to zoom and use two fingers to pan around a larger island. On a mouse, scroll to zoom toward the pointer."))
 	layout.call_deferred()
@@ -633,6 +724,11 @@ func display(mode: String,money: int,rate: int,heading: String,detail: String,co
 	current_mode = mode
 	active_label.text = GardenCatalog.CAPTIONS.get(mode,mode)
 	place_decor_button.visible=Furnishings.NAMES.has(mode) and has_decor_preview
+	done_button.text = "Back" if mode == "group" else "Done"
+	selection_actions_button.visible = mode == "select"
+	selection_clear_button.visible = mode == "select"
+	group_confirm_button.visible = mode == "group"
+	selection_row.visible = (mode == "select" and selection_count > 0) or (mode == "group" and group_stage == "valid")
 	if place_decor_button.visible:
 		place_decor_button.text="Place "+_money(garden.PRICES[mode])
 		place_decor_button.disabled=money<garden.PRICES[mode]
@@ -641,6 +737,13 @@ func display(mode: String,money: int,rate: int,heading: String,detail: String,co
 		"drop": active_label.text = "Move · choose its new tile"
 		"inspect": active_label.text = "Inspect · choose a flower or decoration"
 		"remove": active_label.text = "Remove · choose an item"
+		"select": active_label.text = "Select pots · tap flowerpots" if selection_count == 0 else _pot_count(selection_count)+" selected"
+		"group":
+			match group_stage:
+				"anchor": active_label.text = "Move %s · tap a selected pot" % _pot_count(selection_count)
+				"valid": active_label.text = "Move %s here?" % _pot_count(selection_count)
+				"blocked": active_label.text = "Blocked · choose open grass"
+				_: active_label.text = "Move %s · tap the new tile" % _pot_count(selection_count)
 		"land","bridge": active_label.text = "%s · %s each" % [GardenCatalog.CAPTIONS[mode],_money(garden.PRICES[mode])]
 		_:
 			if Furnishings.NAMES.has(mode):

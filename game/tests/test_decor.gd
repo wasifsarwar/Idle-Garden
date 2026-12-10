@@ -79,7 +79,7 @@ func run() -> void:
 		game.interact(dest)
 		game.hud._edit_decor("offer_remove")
 		check(game.hud.sheet_mode=="remove" and g.refund(dest)==price/2,"Removal sheet quotes half-price resale")
-		game.hud._remove("sell")
+		game.hud._remove()
 		check(g.cents==before-price/2 and g.ground[dest]=="grass" and not g.decor.has(dest),"Sell keeps the tile")
 	check(g.walk_route()==before_route and game.workers[g.home_cell]==worker,"Furnishing edits retain the route and worker")
 	_coffee(game)
@@ -153,7 +153,7 @@ func _coffee(game:Island) -> void:
 	wait_until(game,beside_cart)
 	var refreshed:=clock
 	check(wait_until(game,walking)<.03 and worker.duration<plain,"Passing the cart again while energized keeps walking")
-	check(g.remove_item(cart,true,game.now()),"Sell the coffee cart")
+	check(g.remove_item(cart,game.now()),"Sell the coffee cart")
 	wait_until(game,func(): return clock>=refreshed+Gardeners.COFFEE_SECONDS-1)
 	wait_until(game,standing)
 	wait_until(game,walking)
