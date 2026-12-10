@@ -10,7 +10,7 @@ const Furnishings = preload("res://scripts/furnishings.gd")
 const MISSING := Vector2i(99,99)
 const STEP_TIME := Gardeners.STEP_TIME
 const Worker = Gardeners.Worker
-# Land and bridges are bought on the water beside the island.
+# Water placement uses the sea surface for both picking and outlines.
 const WATER_TOOLS := ["land","bridge"]
 const LIT_BLOOM_SCALE := 1.2
 const STALE_BATCH := "The totals changed. Review them again."
@@ -122,6 +122,7 @@ func _ready() -> void:
 	add_child(sky)
 	art.scenery(self)
 	add_child(hud)
+	hud.can_reach_pot = gardeners.can_reach_pot
 	hud.tool_selected.connect(select_tool)
 	hud.garden_action.connect(_hud_action)
 	hud.claim.connect(_claim)
@@ -287,6 +288,11 @@ func _frame_camera() -> void:
 		extent=maxf(extent,Vector2(cell.x-middle.x,cell.y-middle.z).length()+.75)
 	if mode in WATER_TOOLS: extent+=.62
 	var fit:=maxf(7.10,maxf(extent*1.78/aspect,extent*1.62))
+	if mode=="land":
+		# Detached islets can begin anywhere. Keep the full build area in view at 1x.
+		middle=Vector3.ZERO
+		extent=Vector2.ONE.length()*(Garden.BOUND+.6)
+		fit=maxf(2.0*extent/aspect,1.62*extent)
 	var pan_limit:=extent*(1.0-1.0/zoom_factor)
 	view_pan=view_pan.limit_length(pan_limit)
 	middle+=view_pan

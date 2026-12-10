@@ -156,6 +156,13 @@ func needs_sidewalk(home: Vector2i) -> bool:
 	return by_home.has(home) and by_home[home].connected.size() <= 1
 
 
+func can_reach_pot(pot: Vector2i) -> bool:
+	for worker: Worker in by_home.values():
+		if worker.connected.has(worker.cell) and garden.can_reach_pot(worker.cell, pot):
+			return true
+	return false
+
+
 func advance(delta: float, elapsed: float, stamp: int) -> void:
 	for home: Vector2i in by_home:
 		var worker := by_home[home]

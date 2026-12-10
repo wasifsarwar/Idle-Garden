@@ -28,6 +28,7 @@ func run() -> void:
 		quit(2)
 		return
 	await _gardener(args[0])
+	await _corner_bridge(args[0].path_join("corner"))
 	if not failures: print("Bridges passed unlock, placement, routing, resale, rescue, race and save checks.")
 	quit(1 if failures else 0)
 
@@ -137,3 +138,58 @@ func _gardener(directory:String) -> void:
 	check(game.garden.ground.get(SHORE)=="bridge" and game.garden.walk_route().has(SPAN),"a reopened garden keeps its bridges on the walk")
 	root.remove_child(game)
 	game.free()
+
+# The gardener begins on the south sidewalk. This route leaves the north door,
+# turns east over water and ends at a grass landing that the player must pave.
+func _corner_bridge(directory:String) -> void:
+	var game:=Island.new()
+	game.save_directory=directory
+	root.add_child(game)
+	await process_frame
+	var g:=game.garden
+	var worker=game.workers[g.home_cell]
+	var stamp:=game.now()
+	var north:=Garden.HOME+Vector2i.UP
+	var corner:=north+Vector2i.UP
+	var landing:=corner+Vector2i.RIGHT
+	var flower:=landing+Vector2i.RIGHT
+	g.cents=100000
+	g.xp=int(Garden.LEVEL_XP[Garden.BRIDGE_LEVEL-1])
+	g.pots[Garden.START_POT]=stamp+1000
+	for purchase:Array in [["bridge",north],["bridge",corner],["land",landing],["land",flower],["pot",flower]]:
+		check(g.buy(purchase[0],purchase[1],stamp),"build the corner crossing: %s at %s" % purchase)
+	g.pots[flower]=stamp
+	game.rebuild()
+	var initial:=g.harvested
+	for i in 40: game._process(.15)
+	check(g.harvested==initial,"the gardener cannot use grass or harvest diagonally across a corner")
+	check(g.buy("path",landing,stamp),"pave the far bank")
+	game.rebuild()
+	_check_inspector(game,flower,true)
+	for i in 40: game._process(.15)
+	check(g.harvested==initial,"walkways at different doors need a continuous outside route")
+	for cell:Vector2i in [ENTRANCE+Vector2i.LEFT, Garden.HOME+Vector2i.LEFT, north+Vector2i.LEFT]:
+		check(g.buy("bridge",cell,stamp),"connect the mainland sidewalk to the northern bridge at %s" % cell)
+	game.rebuild()
+	g.pots[flower]=stamp+1000
+	_check_inspector(game,flower,false)
+	g.pots[flower]=stamp
+	var crossed:=[]
+	for i in 120:
+		game._process(.15)
+		if worker.cell in [north,corner,landing] and not crossed.has(worker.cell):
+			crossed.append(worker.cell)
+		if g.harvested>initial: break
+	check(crossed==[north,corner,landing] and g.harvested==initial+1,
+		"the resident follows the exterior walkway, crosses the turning bridge and harvests from the paved landing")
+	root.remove_child(game)
+	game.free()
+
+func _check_inspector(game:Island,cell:Vector2i,expect_hint:bool) -> void:
+	game.hud.inspect(cell,game.garden,game.now())
+	var found:=false
+	for child in game.hud.sheet_body.get_children():
+		if child is Label and child.text.begins_with("Out of reach."):
+			found=true
+	check(found==expect_hint,"inspection explains an unreachable flower and clears the hint once connected")
+	game.hud.close_panels()

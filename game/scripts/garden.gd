@@ -264,6 +264,13 @@ func _visit(cell:Vector2i,visited:Dictionary,route:Array[Vector2i]) -> void:
 # BFS checks each walkway by walking distance. The route includes the starting
 # cell so a moving worker can resume from its current walkway or leave its house.
 func closest_harvest(from:Vector2i,now:int,reserved:Dictionary={}) -> Dictionary:
+	return _harvest_route(from,now,reserved,NO_CELL)
+
+# An inspection asks about one pot, regardless of ripeness or worker reservations.
+func can_reach_pot(from:Vector2i,pot:Vector2i) -> bool:
+	return pots.has(pot) and not _harvest_route(from,0,{},pot).is_empty()
+
+func _harvest_route(from:Vector2i,now:int,reserved:Dictionary,inspected:Vector2i) -> Dictionary:
 	if not walkway(from) and ground.get(from) not in ["home","cottage"]: return {}
 	var queue:Array[Vector2i]=[from]
 	var previous:={from:from}
@@ -274,11 +281,15 @@ func closest_harvest(from:Vector2i,now:int,reserved:Dictionary={}) -> Dictionary
 		var walkable:=walkway(cell)
 		for offset:Vector2i in STEPS:
 			var next:=cell+offset
-			if walkable and pots.has(next) and now>=int(pots[next]) and not reserved.has(next):
-				var path:Array[Vector2i]=[cell]
-				while path.back()!=from: path.append(previous[path.back()])
-				path.reverse()
-				return {"pot":next,"path":path}
+			if walkable and pots.has(next):
+				var match_pot := next==inspected
+				if inspected==NO_CELL:
+					match_pot = now>=int(pots[next]) and not reserved.has(next)
+				if match_pot:
+					var path:Array[Vector2i]=[cell]
+					while path.back()!=from: path.append(previous[path.back()])
+					path.reverse()
+					return {"pot":next,"path":path}
 			if walkway(next) and not previous.has(next):
 				previous[next]=cell
 				queue.append(next)
@@ -286,7 +297,8 @@ func closest_harvest(from:Vector2i,now:int,reserved:Dictionary={}) -> Dictionary
 
 func can_place(tool:String,cell:Vector2i) -> bool:
 	if absi(cell.x)>BOUND or absi(cell.y)>BOUND: return false
-	if tool in ["land","bridge"]:
+	if tool=="land": return not ground.has(cell) and unlocked(tool)
+	if tool=="bridge":
 		if ground.has(cell) or not unlocked(tool): return false
 		for offset:Vector2i in STEPS:
 			if ground.has(cell+offset): return true

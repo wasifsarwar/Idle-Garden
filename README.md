@@ -22,7 +22,7 @@ On opening, **Loading game files** shows measured file-byte progress. **Preparin
 
 Catalog buttons expand to keep wrapped item names, prices, and unlock hints inside their borders on narrow screens.
 
-- Open **Ground → Land**, then tap water beside the island or a bridge. Land stays selected until you tap **Done** or pick another tool. Expand in any direction within a 13×13 island. From garden level 3, **Ground → Bridge** crosses water the same way.
+- Open **Ground → Land**, then tap any empty water tile in the 13×13 build area to start a detached islet or extend the shore. Land stays selected until you tap **Done** or pick another tool. From garden level 3, connect islets with **Ground → Bridge**. Gardeners need an unbroken route of sidewalks and bridges to harvest there.
 - Long-press a pot and drag it to another grass tile. Dropping it somewhere invalid puts it back. You can also use **Edit → Move**. Houses, pines and decorations can move, too.
 - Open **Ground** for grass colors and paving finishes. Tap a tile to paint it, or drag to preview several tiles and release to buy the finishes. Painting under a pot preserves its upgrades and bloom time.
 - Use **Flowers** to plant a new species. Tap a growing flower to inspect its timer, income, payout and upgrade. Harvesting earns garden XP. Tulips unlock at level 3 and sunflowers at level 5. **Flowers → Seed packets** adds California poppies at level 4, lavender at level 6 and bluebells at level 7.
@@ -102,3 +102,5 @@ The mobile frame profiler times the drag, plant, and land actions, then checks t
 Pull requests to `main` run the same suite. The **Release gate** job passes only when every check, including Firestore wallet rules, succeeds. The `main` branch ruleset requires that gate before merging and blocks force pushes and branch deletion. Publishing also waits for the gate and never runs for pull requests. It publishes the same artifact the browsers tested. Pushes never cancel each other, so every commit on `main` gets a full result; publishes run one at a time, and a run whose commit is no longer the tip of `main` leaves Pages to the newer run. When hosted account verification is requested, it waits for the live HTML to match that artifact before opening the game.
 
 To reproduce one browser job against a local export and server, pass its scenario name. For example, `node tools/browser-test.cjs http://127.0.0.1:8000/ flowerbeds` runs the planting checks. The equivalent account command inside the Auth and Firestore emulators is `node tools/accounts-test.cjs "http://127.0.0.1:8000/?emulator=1" email`. Omitting the scenario runs the full suite. Use `python3 tools/check-game.py --jobs 1` for serial native debugging.
+
+The [playtest and expansion plan](PLAN.md) tracks Muntaha’s acceptance checks, the proposed 1000×1000 world, and progression pricing.

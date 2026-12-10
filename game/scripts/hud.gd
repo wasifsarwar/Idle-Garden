@@ -69,6 +69,7 @@ var sheet_mode := ""
 var sheet_cell := NO_CELL
 var shortcut_cell := NO_CELL
 var shortcut_until := 0
+var can_reach_pot: Callable
 var flower_stats: Label
 var flower_benefit: Label
 var upgrade_button: Button
@@ -421,6 +422,8 @@ func inspect(cell: Vector2i,state,stamp: int) -> void:
 	sheet_cell = cell
 	flower_stats = wrap_label("",16)
 	sheet_body.add_child(flower_stats)
+	if can_reach_pot.is_valid() and not can_reach_pot.call(cell):
+		sheet_body.add_child(wrap_label("Out of reach. Connect a sidewalk or bridge from a gardener's walkway to a tile beside this pot.",14))
 	flower_benefit = wrap_label("",14,LEAF)
 	sheet_body.add_child(flower_benefit)
 	upgrade_button = button("Upgrade",func(): garden_action.emit("upgrade",sheet_cell,""),true)
@@ -567,7 +570,7 @@ func show_help() -> void:
 	sheet_body.add_child(wrap_label("Tap a ripe flower to harvest, or swipe across several. Tap a growing flower to see its timer and upgrades."))
 	sheet_body.add_child(wrap_label("Hold and drag a pot to move it. You can also choose Edit, then Move, tap an object, then tap its destination."))
 	sheet_body.add_child(wrap_label("Choose Edit, then Select pots. Tap flowerpots, then Actions to harvest, upgrade, sell or move them together."))
-	sheet_body.add_child(wrap_label("Choose Ground, then Land once and tap along the shore. Done returns to harvesting. Gardeners walk on sidewalks and bridges to reach flowers."))
+	sheet_body.add_child(wrap_label("Choose Ground, then Land once and tap any marked water tile to start or extend an islet. Done returns to harvesting. Gardeners walk on sidewalks and bridges to reach flowers."))
 	sheet_body.add_child(wrap_label("Pinch to zoom and use two fingers to pan around a larger island. On a mouse, scroll to zoom toward the pointer."))
 	layout.call_deferred()
 
