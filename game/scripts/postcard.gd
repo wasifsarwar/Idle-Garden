@@ -12,6 +12,8 @@ var contacts := {}
 var mouse_down := false
 var generation := 0
 var capturing := false
+var composition_bounds := AABB()
+var bounds_ready := false
 var controls := VBoxContainer.new()
 var frame_button: Button
 var hint: Label
@@ -47,7 +49,49 @@ func _layout() -> void:
 	var height := controls.get_combined_minimum_size().y
 	controls.position = Vector2(0,size.y-height-13)
 	controls.size = Vector2(size.x,height)
+	if visible: frame_camera()
 	queue_redraw()
+
+func _include_meshes(parent:Node3D,view_transform:Transform3D) -> void:
+	for mesh:MeshInstance3D in parent.find_children("*","MeshInstance3D",true,false):
+		if not mesh.is_visible_in_tree() or not mesh.mesh: continue
+		var bounds: AABB = (view_transform*mesh.global_transform)*mesh.get_aabb()
+		composition_bounds = composition_bounds.merge(bounds) if bounds_ready else bounds
+		bounds_ready = true
+
+func _measure_garden() -> void:
+	bounds_ready = false
+	var view_transform:=Transform3D(island.camera.global_basis.inverse(),Vector3.ZERO)
+	_include_meshes(island.board,view_transform)
+	_include_meshes(island.gardeners,view_transform)
+	# Include full blooms, not just the shrunken flowers visible after a harvest.
+	for plant:Node3D in island.plants.values():
+		var grown:=plant.global_transform
+		grown.basis=grown.basis.orthonormalized().scaled(Vector3.ONE*island.LIT_BLOOM_SCALE)
+		_include_meshes(plant,view_transform*grown*plant.global_transform.affine_inverse())
+	# Gardeners keep walking while composing; reserve headroom along the whole route.
+	for cell:Vector2i in island.garden.ground:
+		if not island.garden.walkway(cell): continue
+		var walker:=AABB(Vector3(cell.x-.25,0,cell.y-.25),Vector3(.5,.75,.5))
+		composition_bounds=composition_bounds.merge(view_transform*island.global_transform*walker)
+	if not bounds_ready: push_warning("No garden geometry is available to frame in the postcard.")
+
+func frame_camera() -> void:
+	if not bounds_ready or size.x<=0 or size.y<=0: return
+	# Measure once on entry; pan, zoom and resize reuse camera-space bounds.
+	var interior:=card_rect().grow(-maxf(4,card_rect().size.x*.035)-10)
+	if interior.size.x<=0 or interior.size.y<=0: return
+	var camera:Camera3D=island.camera
+	var fitted_size:=maxf(composition_bounds.size.x*size.y/interior.size.x,composition_bounds.size.y*size.y/interior.size.y)
+	camera.size=fitted_size/island.zoom_factor
+	var center:=composition_bounds.get_center()
+	var offset:=interior.get_center()-size*.5
+	center.x-=offset.x*camera.size/size.y
+	center.y+=offset.y*camera.size/size.y
+	center.z=composition_bounds.end.z+10
+	island.view_pan=island.view_pan.limit_length(composition_bounds.size.length())
+	camera.global_position=camera.global_basis*center+island.view_pan
+	camera.v_offset=0
 
 func open(scene) -> void:
 	if visible: return
@@ -67,6 +111,9 @@ func open(scene) -> void:
 		island.landing_marker.hide()
 	if island.finish_preview != island.MISSING:
 		island._paint_tile(island.finish_preview,island.garden.finishes.get(island.finish_preview,""))
+	_measure_garden()
+	island.zoom_factor=1.0
+	island.view_pan=Vector3.ZERO
 	hint.text = "Drag to frame · Pinch or scroll to zoom"
 	controls.show()
 	show()

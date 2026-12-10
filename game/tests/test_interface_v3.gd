@@ -35,6 +35,29 @@ func sheet_button(game:Island,caption:String) -> Button:
 		if child is Button and child.text==caption: return child
 	return null
 
+func check_catalog_layout(game:Island,state:String) -> void:
+	for category:String in game.hud.catalog.CATEGORIES:
+		game.hud._show_category(category)
+		for dimensions:Vector2i in [Vector2i(320,568),Vector2i(390,844),Vector2i(844,390),Vector2i(420,760)]:
+			root.size=dimensions
+			for _frame in 5: await process_frame
+			var overflow:Array[String]=[]
+			for key:String in game.hud.catalog.CATEGORIES[category]:
+				var item:Button=game.hud.tools[key]
+				var caption:Label=game.hud.tool_captions[key]
+				var padding:=item.get_theme_stylebox("normal")
+				var inner:=Rect2(item.global_position+padding.get_offset(),item.size-padding.get_minimum_size())
+				if not inner.grow(.5).encloses(caption.get_global_rect()):
+					overflow.append("%s (%d text px in %d button px)" % [key,caption.size.y,item.size.y])
+				check(caption.get_visible_line_count()==caption.get_line_count(),
+					"%s at %s: every line of %s is visible" % [state,dimensions,key])
+			check(overflow.is_empty(),"%s %s at %s: labels stay inside their rounded buttons: %s" % [state,category,dimensions,", ".join(overflow)])
+			check(root.get_visible_rect().grow(.5).encloses(game.hud.catalog._shelf.get_global_rect()),
+				"%s %s at %s: the expanded menu stays on screen" % [state,category,dimensions])
+	game.hud.close_panels()
+	root.size=Vector2i(420,760)
+	for _frame in 5: await process_frame
+
 func run() -> void:
 	var args:=OS.get_cmdline_user_args()
 	if args.is_empty():
@@ -50,6 +73,7 @@ func run() -> void:
 	await process_frame
 	var g=game.garden
 	var hud=game.hud
+	await check_catalog_layout(game,"Locked")
 	g.cents=20000
 	g.xp=int(Garden.LEVEL_XP[Garden.BRIDGE_LEVEL-1])-1
 	game.update_hud()
@@ -152,7 +176,11 @@ func run() -> void:
 	g.catalog|=Garden.UNLOCK_PINE
 	game.update_hud()
 	check(hud.tool_captions.pine.text=="Pine  $18\n+$0.02 / sec idle","The pine button shows its idle income")
+	g.xp=int(Garden.LEVEL_XP.back())
+	g.catalog=Garden.UNLOCK_PANSY|Garden.UNLOCK_PINE|Garden.UNLOCK_COTTAGE
+	game.update_hud()
+	await check_catalog_layout(game,"Unlocked")
 	root.remove_child(game)
 	game.free()
-	if not failures: print("Bridges and working decorations passed the shelf, marks, taps, decks, resale, lit blooms and inspectors.")
+	if not failures: print("Bridges, working decorations and responsive catalog text layouts passed.")
 	quit(1 if failures else 0)

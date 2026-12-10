@@ -72,9 +72,22 @@ const server = http.createServer((request, response) => {
 // Runs inside each new browser document. Start timing from navigation and finish after
 // the real splash disappears and the browser has had a chance to paint the canvas.
 function observeFirstGardenPaint() {
+  window.gardenLoadingPhases = [];
+  window.gardenPrematureCompletion = false;
   const observer = new MutationObserver(() => {
     const splash = document.getElementById("splash");
-    if (splash?.style.display !== "none") return;
+    if (!splash) return;
+    if (splash.style.display !== "none") {
+      const message = document.getElementById("message")?.textContent;
+      if (!message) return;
+      const phase = message.replace(/ \d+%$/, "");
+      if (window.gardenLoadingPhases.at(-1) !== phase) window.gardenLoadingPhases.push(phase);
+      if (/\b100%/.test(message) || document.getElementById("loading-progress")?.value === 100) {
+        window.gardenPrematureCompletion = true;
+      }
+      return;
+    }
+    window.gardenSplashHiddenMs = performance.now();
     observer.disconnect();
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
@@ -103,13 +116,23 @@ function readStartupMetrics() {
 
   return {
     readyMs: Math.round(window.gardenReadyMs),
+    splashHiddenMs: window.gardenSplashHiddenMs,
+    firstFrameMs: performance.getEntriesByName("sprout-garden-first-frame")[0]?.startTime ?? null,
+    loadingPhases: window.gardenLoadingPhases,
+    prematureCompletion: window.gardenPrematureCompletion,
     assetTransferBytes: assets.reduce((sum, asset) => sum + asset.transferSize, 0),
     marks,
     runtimes,
   };
 }
 
-async function verifyRuntimeTransfer(page, version, visit, metrics) {
+async function verifyStartup(page, version, visit, metrics) {
+  if (version === "candidate") {
+    assert.ok(metrics.loadingPhases.includes("Preparing your garden…"), "Show the work after file loading");
+    assert.equal(metrics.prematureCompletion, false, "Never show 100% while the garden is still opening");
+    assert.ok(metrics.firstFrameMs > 0 && metrics.splashHiddenMs >= metrics.firstFrameMs,
+      "Keep the loading screen until Godot has drawn the garden");
+  }
   if (visit === "cold") {
     assert.equal(metrics.runtimes.length, 1, "Cold startup must request the engine exactly once");
     if (version === "candidate") {
@@ -153,7 +176,7 @@ async function measureVisitPair(browser, origin, version) {
       await page.goto(`${origin}/${version}/?visit=${visit}`, {waitUntil: "commit"});
       await page.waitForFunction(() => window.gardenReadyMs > 0, null, {timeout: 120000});
       const metrics = await page.evaluate(readStartupMetrics);
-      await verifyRuntimeTransfer(page, version, visit, metrics);
+      await verifyStartup(page, version, visit, metrics);
       samples.push({version, visit, ...metrics});
       await page.goto(origin + "/blank"); // Release the game's tab lock between navigations.
     }
